@@ -1,0 +1,6 @@
+{
+  "name": "KumbhPark",
+  "description": "Free community-owned private parking marketplace connecting Nashik Kumbh Mela 2027 visitors with verified local hosts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
