@@ -1,0 +1,347 @@
+import { DbExecutor } from '../config/database.ts';
+import {
+  Actor,
+  ListingStatus,
+  ManagedArea,
+  ParkingPhoto,
+  ParkingSpace,
+  PublicParkingProjection,
+  VehicleType,
+} from '../models/types.ts';
+import { formatHostPublicName } from '../utils/time.ts';
+
+interface ListingRow {
+  id: string;
+  tenant_id: string;
+  owner_id: string;
+  title: string;
+  area: string;
+  landmark_note: string;
+  description: string;
+  vehicle_type: VehicleType;
+  price_per_hour: number;
+  capacity: number;
+  status: ListingStatus;
+  available: number | boolean;
+  suspended_by_admin: number | boolean;
+  rejection_reason: string | null;
+  approx_lat: number | null;
+  approx_lng: number | null;
+  photos_json: string | null;
+  created_at: string;
+  updated_at: string;
+  owner_name?: string;
+}
+
+function parsePhotos(json: string | null): ParkingPhoto[] | undefined {
+  if (!json) return undefined;
+  try {
+    const parsed = JSON.parse(json) as ParkingPhoto[];
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function mapListingRow(row: ListingRow): ParkingSpace {
+  return {
+    id: row.id,
+    tenantId: row.tenant_id,
+    ownerId: row.owner_id,
+    title: row.title,
+    area: row.area,
+    landmarkNote: row.landmark_note,
+    description: row.description,
+    vehicleType: row.vehicle_type,
+    pricePerHour: Number(row.price_per_hour),
+    capacity: Number(row.capacity),
+    status: row.status,
+    available: Boolean(row.available),
+    suspendedByAdmin: Boolean(row.suspended_by_admin),
+    rejectionReason: row.rejection_reason ?? undefined,
+    approxCoords:
+      row.approx_lat !== null && row.approx_lng !== null
+        ? { lat: Number(row.approx_lat), lng: Number(row.approx_lng) }
+        : undefined,
+    photos: parsePhotos(row.photos_json),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function mapPublicRow(row: ListingRow): PublicParkingProjection {
+  return {
+    id: row.id,
+    title: row.title,
+    area: row.area,
+    landmarkNote: row.landmark_note,
+    description: row.description,
+    vehicleType: row.vehicle_type,
+    pricePerHour: Number(row.price_per_hour),
+    capacity: Number(row.capacity),
+    hostDisplayName: formatHostPublicName(row.owner_name || 'Local Host'),
+    approxCoords:
+      row.approx_lat !== null && row.approx_lng !== null
+        ? { lat: Number(row.approx_lat), lng: Number(row.approx_lng) }
+        : undefined,
+    photos: parsePhotos(row.photos_json),
+    createdAt: row.created_at,
+  };
+}
+
+export const listingRepository = {
+  async listActiveAreas(db: DbExecutor, tenantId: string): Promise<ManagedArea[]> {
+    const rows = await db.query<{
+      id: string;
+      tenant_id: string;
+      name: string;
+      zone_note: string;
+      active: number | boolean;
+    }>('SELECT * FROM areas WHERE tenant_id = ? AND active = 1 ORDER BY id ASC', [tenantId]);
+    return rows.map((r) => ({
+      id: r.id,
+      tenantId: r.tenant_id,
+      name: r.name,
+      zoneNote: r.zone_note,
+      active: Boolean(r.active),
+    }));
+  },
+
+  async listPublic(db: DbExecutor, tenantId: string): Promise<PublicParkingProjection[]> {
+    const rows = await db.query<ListingRow>(
+      `SELECT p.*, u.name AS owner_name
+       FROM parking_spaces p
+       INNER JOIN users u ON u.id = p.owner_id
+       WHERE p.tenant_id = ?
+         AND p.status = 'approved'
+         AND p.available = 1
+         AND p.suspended_by_admin = 0
+         AND u.status = 'active'`,
+      [tenantId]
+    );
+    return rows.map(mapPublicRow);
+  },
+
+  async findPublicById(
+    db: DbExecutor,
+    tenantId: string,
+    id: string
+  ): Promise<PublicParkingProjection | null> {
+    const row = await db.queryOne<ListingRow>(
+      `SELECT p.*, u.name AS owner_name
+       FROM parking_spaces p
+       INNER JOIN users u ON u.id = p.owner_id
+       WHERE p.tenant_id = ?
+         AND p.id = ?
+         AND p.status = 'approved'
+         AND p.available = 1
+         AND p.suspended_by_admin = 0
+         AND u.status = 'active'`,
+      [tenantId, id]
+    );
+    return row ? mapPublicRow(row) : null;
+  },
+
+  async findById(
+    db: DbExecutor,
+    tenantId: string,
+    id: string,
+    forUpdate = false
+  ): Promise<ParkingSpace | null> {
+    const suffix = forUpdate ? db.forUpdateSuffix() : '';
+    const row = await db.queryOne<ListingRow>(
+      `SELECT * FROM parking_spaces WHERE tenant_id = ? AND id = ?${suffix}`,
+      [tenantId, id]
+    );
+    return row ? mapListingRow(row) : null;
+  },
+
+  async listByOwner(db: DbExecutor, actor: Actor): Promise<ParkingSpace[]> {
+    const rows = await db.query<ListingRow>(
+      `SELECT * FROM parking_spaces
+       WHERE tenant_id = ? AND owner_id = ? AND status != 'removed'
+       ORDER BY created_at DESC`,
+      [actor.tenantId, actor.id]
+    );
+    return rows.map(mapListingRow);
+  },
+
+  async findOwnedById(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string
+  ): Promise<ParkingSpace | null> {
+    const row = await db.queryOne<ListingRow>(
+      `SELECT * FROM parking_spaces
+       WHERE tenant_id = ? AND id = ? AND owner_id = ? AND status != 'removed'`,
+      [actor.tenantId, listingId, actor.id]
+    );
+    return row ? mapListingRow(row) : null;
+  },
+
+  async create(db: DbExecutor, actor: Actor, space: ParkingSpace): Promise<ParkingSpace> {
+    await db.execute(
+      `INSERT INTO parking_spaces (
+        id, tenant_id, owner_id, title, area, landmark_note, description,
+        vehicle_type, price_per_hour, capacity, status, available,
+        suspended_by_admin, rejection_reason, approx_lat, approx_lng,
+        photos_json, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        space.id,
+        actor.tenantId,
+        actor.id,
+        space.title,
+        space.area,
+        space.landmarkNote,
+        space.description,
+        space.vehicleType,
+        space.pricePerHour,
+        space.capacity,
+        space.status,
+        space.available ? 1 : 0,
+        space.suspendedByAdmin ? 1 : 0,
+        space.rejectionReason ?? null,
+        space.approxCoords?.lat ?? null,
+        space.approxCoords?.lng ?? null,
+        space.photos ? JSON.stringify(space.photos) : null,
+        space.createdAt,
+        space.updatedAt,
+      ]
+    );
+    return space;
+  },
+
+  async updateOwned(
+    db: DbExecutor,
+    actor: Actor,
+    space: ParkingSpace
+  ): Promise<ParkingSpace | null> {
+    const res = await db.execute(
+      `UPDATE parking_spaces
+       SET title = ?, area = ?, landmark_note = ?, description = ?,
+           vehicle_type = ?, price_per_hour = ?, capacity = ?, status = ?,
+           rejection_reason = ?, approx_lat = ?, approx_lng = ?,
+           photos_json = ?, updated_at = ?
+       WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
+      [
+        space.title,
+        space.area,
+        space.landmarkNote,
+        space.description,
+        space.vehicleType,
+        space.pricePerHour,
+        space.capacity,
+        space.status,
+        space.rejectionReason ?? null,
+        space.approxCoords?.lat ?? null,
+        space.approxCoords?.lng ?? null,
+        space.photos ? JSON.stringify(space.photos) : null,
+        space.updatedAt,
+        actor.tenantId,
+        space.id,
+        actor.id,
+      ]
+    );
+    if (res.changes === 0) return null;
+    return this.findById(db, actor.tenantId, space.id);
+  },
+
+  async setAvailabilityOwned(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string,
+    available: boolean
+  ): Promise<ParkingSpace | null> {
+    const now = new Date().toISOString();
+    const res = await db.execute(
+      `UPDATE parking_spaces SET available = ?, updated_at = ?
+       WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
+      [available ? 1 : 0, now, actor.tenantId, listingId, actor.id]
+    );
+    if (res.changes === 0) return null;
+    return this.findById(db, actor.tenantId, listingId);
+  },
+
+  async softRemoveOwned(db: DbExecutor, actor: Actor, listingId: string): Promise<boolean> {
+    const now = new Date().toISOString();
+    const res = await db.execute(
+      `UPDATE parking_spaces SET status = 'removed', available = 0, updated_at = ?
+       WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
+      [now, actor.tenantId, listingId, actor.id]
+    );
+    return res.changes > 0;
+  },
+
+  async softRemoveAllByOwner(db: DbExecutor, tenantId: string, ownerId: string): Promise<void> {
+    const now = new Date().toISOString();
+    await db.execute(
+      `UPDATE parking_spaces SET status = 'removed', available = 0, updated_at = ?
+       WHERE tenant_id = ? AND owner_id = ?`,
+      [now, tenantId, ownerId]
+    );
+  },
+
+  async listForAdmin(
+    db: DbExecutor,
+    actor: Actor,
+    filters: { q?: string; status?: string }
+  ): Promise<ParkingSpace[]> {
+    const rows = await db.query<ListingRow>(
+      "SELECT * FROM parking_spaces WHERE tenant_id = ? AND status != 'removed' ORDER BY created_at DESC",
+      [actor.tenantId]
+    );
+    const q = (filters.q || '').trim().toLowerCase();
+    const statusFilter = filters.status || 'all';
+
+    return rows
+      .map(mapListingRow)
+      .filter((s) => {
+        const matchText =
+          !q || s.title.toLowerCase().includes(q) || s.area.toLowerCase().includes(q);
+        const matchStatus =
+          statusFilter === 'all' ||
+          (statusFilter === 'suspended' ? s.suspendedByAdmin : s.status === statusFilter);
+        return matchText && matchStatus;
+      });
+  },
+
+  async moderateByAdmin(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string,
+    decision: 'approved' | 'rejected',
+    reason?: string
+  ): Promise<ParkingSpace | null> {
+    const now = new Date().toISOString();
+    await db.execute(
+      `UPDATE parking_spaces
+       SET status = ?, rejection_reason = ?, updated_at = ?
+       WHERE tenant_id = ? AND id = ?`,
+      [
+        decision,
+        decision === 'rejected' ? reason ?? null : null,
+        now,
+        actor.tenantId,
+        listingId,
+      ]
+    );
+    return this.findById(db, actor.tenantId, listingId);
+  },
+
+  async setSuspendedByAdmin(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string,
+    suspended: boolean
+  ): Promise<ParkingSpace | null> {
+    const now = new Date().toISOString();
+    await db.execute(
+      `UPDATE parking_spaces
+       SET suspended_by_admin = ?, updated_at = ?
+       WHERE tenant_id = ? AND id = ?`,
+      [suspended ? 1 : 0, now, actor.tenantId, listingId]
+    );
+    return this.findById(db, actor.tenantId, listingId);
+  },
+};

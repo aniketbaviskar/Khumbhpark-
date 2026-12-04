@@ -1,0 +1,324 @@
+import { DatabaseClient } from '../config/database.ts';
+import { Actor, Booking, ParkingSpace, UserDTO } from '../models/types.ts';
+import { bookingRepository } from '../repositories/bookingRepository.ts';
+import { listingRepository } from '../repositories/listingRepository.ts';
+import { reportRepository } from '../repositories/reportRepository.ts';
+import { toUserDTO, userRepository } from '../repositories/userRepository.ts';
+import { AppError } from '../utils/appError.ts';
+import { AuditService } from './auditService.ts';
+import { NotificationService } from './notificationService.ts';
+
+export class AdminService {
+  private readonly db: DatabaseClient;
+  private readonly auditService: AuditService;
+  private readonly notificationService: NotificationService;
+
+  constructor(
+    db: DatabaseClient,
+    auditService: AuditService,
+    notificationService: NotificationService
+  ) {
+    this.db = db;
+    this.auditService = auditService;
+    this.notificationService = notificationService;
+  }
+
+  async getOverview(actor: Actor) {
+    const listings = await listingRepository.listForAdmin(this.db, actor, {});
+    const users = await userRepository.listForAdmin(this.db, actor, {});
+    const bookings = await bookingRepository.listForAdmin(this.db, actor, {});
+    const reports = await reportRepository.listForAdmin(this.db, actor);
+    const areas = await listingRepository.listActiveAreas(this.db, actor.tenantId);
+
+    const pendingListings = listings.filter((s) => s.status === 'pending').length;
+    const approvedListings = listings.filter(
+      (s) => s.status === 'approved' && !s.suspendedByAdmin
+    ).length;
+    const acceptedBookings = bookings.filter((b) => b.status === 'accepted').length;
+    const openReports = reports.filter((r) => r.status === 'open').length;
+
+    const areaCounts = areas
+      .map((a) => ({
+        name: a.name,
+        total: listings.filter((s) => s.area === a.name).length,
+        approved: listings.filter(
+          (s) => s.area === a.name && s.status === 'approved' && !s.suspendedByAdmin
+        ).length,
+      }))
+      .filter((x) => x.total > 0);
+
+    return {
+      counts: {
+        pendingListings,
+        approvedListings,
+        totalListings: listings.length,
+        totalUsers: users.length,
+        visitors: users.filter((u) => u.role === 'visitor').length,
+        owners: users.filter((u) => u.role === 'owner').length,
+        totalBookings: bookings.length,
+        acceptedBookings,
+        openReports,
+      },
+      areaCounts,
+    };
+  }
+
+  async listListings(actor: Actor, filters: { q?: string; status?: string }) {
+    return listingRepository.listForAdmin(this.db, actor, filters);
+  }
+
+  async listUsers(actor: Actor, filters: { q?: string; status?: string }) {
+    return userRepository.listForAdmin(this.db, actor, filters);
+  }
+
+  async listBookings(actor: Actor, filters: { q?: string; status?: string }) {
+    return bookingRepository.listForAdmin(this.db, actor, filters);
+  }
+
+  async moderateListing(
+    actor: Actor,
+    listingId: string,
+    decision: 'approved' | 'rejected',
+    reason?: string
+  ): Promise<ParkingSpace> {
+    if (decision === 'rejected' && !reason?.trim()) {
+      throw AppError.validation('A rejection reason is mandatory.');
+    }
+
+    const updated = await this.db.withTransaction(async (tx) => {
+      const existing = await listingRepository.findById(tx, actor.tenantId, listingId, true);
+      if (!existing || existing.status === 'removed') {
+        throw AppError.notFound('Listing not found.');
+      }
+
+      const cleanReason = reason?.trim() || 'Approved after moderation check.';
+      const saved = await listingRepository.moderateByAdmin(
+        tx,
+        actor,
+        listingId,
+        decision,
+        decision === 'rejected' ? cleanReason : undefined
+      );
+      if (!saved) throw AppError.notFound('Listing not found.');
+
+      await this.auditService.record(tx, actor, {
+        action: `listing.${decision}`,
+        targetType: 'listing',
+        targetId: existing.id,
+        targetLabel: existing.title,
+        oldValue: existing.status,
+        newValue: decision,
+        reason: cleanReason,
+      });
+
+      await this.notificationService.pushInApp(tx, actor.tenantId, {
+        userId: existing.ownerId,
+        title:
+          decision === 'approved'
+            ? `Listing approved · ${existing.title}`
+            : `Listing rejected · ${existing.title}`,
+        message:
+          decision === 'approved'
+            ? `${existing.title} is now live in public search.`
+            : `Reason: ${cleanReason}`,
+        variant: decision === 'approved' ? 'success' : 'error',
+      });
+
+      return saved;
+    });
+
+    this.notificationService.enqueueEmail({
+      eventType: 'ListingModerated',
+      recipientUserId: updated.ownerId,
+      subject: `Listing ${decision} · ${updated.title}`,
+      summary:
+        decision === 'approved'
+          ? 'Your listing is now live.'
+          : `Rejection reason: ${updated.rejectionReason}`,
+      requestId: actor.requestId,
+    });
+
+    return updated;
+  }
+
+  async toggleSuspendListing(
+    actor: Actor,
+    listingId: string,
+    reason: string
+  ): Promise<ParkingSpace> {
+    if (!reason.trim()) {
+      throw AppError.validation('Reason is required for listing suspension/reactivation.');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const existing = await listingRepository.findById(tx, actor.tenantId, listingId, true);
+      if (!existing || existing.status === 'removed') {
+        throw AppError.notFound('Listing not found.');
+      }
+
+      const nextSuspended = !existing.suspendedByAdmin;
+      const saved = await listingRepository.setSuspendedByAdmin(
+        tx,
+        actor,
+        listingId,
+        nextSuspended
+      );
+      if (!saved) throw AppError.notFound('Listing not found.');
+
+      if (nextSuspended) {
+        await bookingRepository.flagAcceptedFutureForListing(tx, actor.tenantId, listingId);
+      }
+
+      await this.auditService.record(tx, actor, {
+        action: nextSuspended ? 'listing.suspended' : 'listing.reactivated',
+        targetType: 'listing',
+        targetId: existing.id,
+        targetLabel: existing.title,
+        oldValue: String(existing.suspendedByAdmin),
+        newValue: String(nextSuspended),
+        reason: reason.trim(),
+      });
+
+      return saved;
+    });
+  }
+
+  async toggleSuspendUser(actor: Actor, userId: string, reason: string): Promise<UserDTO> {
+    if (userId === actor.id) {
+      throw AppError.validation('You cannot suspend your own active admin account.');
+    }
+    if (!reason.trim()) {
+      throw AppError.validation('A reason is required to suspend or reactivate a user.');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const target = await userRepository.findById(tx, actor.tenantId, userId);
+      if (!target || target.status === 'deleted') {
+        throw AppError.notFound('User not found.');
+      }
+
+      const nextStatus = target.status === 'suspended' ? 'active' : 'suspended';
+      const updated = await userRepository.setStatus(tx, actor.tenantId, userId, nextStatus);
+      if (!updated) throw AppError.notFound('User not found.');
+
+      if (nextStatus === 'suspended') {
+        await bookingRepository.flagAcceptedFutureForUser(tx, actor.tenantId, userId);
+      }
+
+      await this.auditService.record(tx, actor, {
+        action: nextStatus === 'suspended' ? 'user.suspended' : 'user.reactivated',
+        targetType: 'user',
+        targetId: target.id,
+        targetLabel: target.name,
+        oldValue: target.status,
+        newValue: nextStatus,
+        reason: reason.trim(),
+      });
+
+      return toUserDTO(updated);
+    });
+  }
+
+  async promoteUserToAdmin(actor: Actor, userId: string, reason: string): Promise<UserDTO> {
+    if (!reason.trim()) {
+      throw AppError.validation('Reason is mandatory for admin role promotion.');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const target = await userRepository.findById(tx, actor.tenantId, userId);
+      if (!target || target.status === 'deleted') {
+        throw AppError.notFound('User not found.');
+      }
+
+      const updated = await userRepository.setRole(tx, actor.tenantId, userId, 'admin');
+      if (!updated) throw AppError.notFound('User not found.');
+
+      await this.auditService.record(tx, actor, {
+        action: 'user.role_changed',
+        targetType: 'user',
+        targetId: target.id,
+        targetLabel: target.name,
+        oldValue: target.role,
+        newValue: 'admin',
+        reason: reason.trim(),
+      });
+
+      return toUserDTO(updated);
+    });
+  }
+
+  async overrideBooking(actor: Actor, bookingId: string, reason: string): Promise<Booking> {
+    if (!reason.trim()) {
+      throw AppError.validation('Reason is required for admin booking override.');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const existing = await bookingRepository.findById(tx, actor.tenantId, bookingId, true);
+      if (!existing) throw AppError.notFound('Booking not found.');
+
+      const updated = await bookingRepository.updateStatus(
+        tx,
+        actor.tenantId,
+        bookingId,
+        'cancelled',
+        `Admin override: ${reason.trim()}`,
+        true
+      );
+      if (!updated) throw AppError.notFound('Booking not found.');
+
+      await this.auditService.record(tx, actor, {
+        action: 'booking.admin_cancelled',
+        targetType: 'booking',
+        targetId: existing.id,
+        targetLabel: existing.referenceCode,
+        oldValue: existing.status,
+        newValue: 'cancelled',
+        reason: reason.trim(),
+      });
+
+      await this.notificationService.pushInApp(tx, actor.tenantId, {
+        userId: existing.visitorId,
+        title: `Booking cancelled by admin · ${existing.referenceCode}`,
+        message: `Reason: ${reason.trim()}`,
+        variant: 'warning',
+      });
+
+      return updated;
+    });
+  }
+
+  async exportCsv(actor: Actor, scope: 'listings' | 'bookings'): Promise<string> {
+    if (scope === 'listings') {
+      const listings = await listingRepository.listForAdmin(this.db, actor, {});
+      let csv = 'ID,Title,Area,VehicleType,PricePerHourINR,Capacity,Status,Available,Suspended\n';
+      for (const s of listings) {
+        csv += `"${s.id}","${s.title.replace(/"/g, '""')}","${s.area}","${s.vehicleType}",${s.pricePerHour},${s.capacity},"${s.status}",${s.available},${s.suspendedByAdmin}\n`;
+      }
+      await this.auditService.record(this.db, actor, {
+        action: 'data.exported',
+        targetType: 'system',
+        targetId: scope,
+        targetLabel: `CSV Export (${scope})`,
+        reason: 'Admin exported privacy-scoped CSV report.',
+      });
+      return csv;
+    }
+
+    // Privacy-scoped export: omits personal phone/email/name
+    const bookings = await bookingRepository.listForAdmin(this.db, actor, {});
+    let csv = 'Reference,ParkingID,DateIST,Start,End,Status,EstimatedINR\n';
+    for (const b of bookings) {
+      const [y, m, d] = b.date.split('-');
+      const dateIst = `${d}/${m}/${y}`;
+      csv += `"${b.referenceCode}","${b.parkingId}","${dateIst}","${b.startTime}","${b.endTime}","${b.status}",${b.estimatedAmountInr}\n`;
+    }
+    await this.auditService.record(this.db, actor, {
+      action: 'data.exported',
+      targetType: 'system',
+      targetId: scope,
+      targetLabel: `CSV Export (${scope})`,
+      reason: 'Admin exported privacy-scoped CSV report.',
+    });
+    return csv;
+  }
+}
