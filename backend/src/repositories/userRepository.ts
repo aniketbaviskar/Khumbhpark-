@@ -14,6 +14,20 @@ interface UserRow {
   created_at: string;
 }
 
+interface LoginAttemptDoc {
+  attemptKey: string;
+  failures: number[];
+  lockedUntil?: number;
+}
+
+interface ResetTokenDoc {
+  tokenHash: string;
+  tenantId: string;
+  userId: string;
+  expiresAt: number;
+  usedAt: number | null;
+}
+
 function mapUserRow(row: UserRow): User {
   return {
     id: row.id,
@@ -36,6 +50,12 @@ export function toUserDTO(user: User): UserDTO {
 
 export const userRepository = {
   async findById(db: DbExecutor, tenantId: string, id: string): Promise<User | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<User>('users')
+        .findOne({ tenantId, id }, { projection: { _id: 0 }, session: db.mongo.session });
+    }
+
     const row = await db.queryOne<UserRow>(
       'SELECT * FROM users WHERE tenant_id = ? AND id = ?',
       [tenantId, id]
@@ -44,6 +64,16 @@ export const userRepository = {
   },
 
   async findByEmail(db: DbExecutor, tenantId: string, email: string): Promise<User | null> {
+    const normalized = email.trim().toLowerCase();
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<User>('users')
+        .findOne(
+          { tenantId, email: normalized, status: { $ne: 'deleted' } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+    }
+
     const row = await db.queryOne<UserRow>(
       "SELECT * FROM users WHERE tenant_id = ? AND LOWER(email) = LOWER(?) AND status != 'deleted'",
       [tenantId, email.trim()]
@@ -56,6 +86,15 @@ export const userRepository = {
     tenantId: string,
     role: UserRole
   ): Promise<User | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<User>('users')
+        .findOne(
+          { tenantId, role, status: 'active' },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+    }
+
     const row = await db.queryOne<UserRow>(
       "SELECT * FROM users WHERE tenant_id = ? AND role = ? AND status = 'active' LIMIT 1",
       [tenantId, role]
@@ -64,6 +103,13 @@ export const userRepository = {
   },
 
   async create(db: DbExecutor, user: User): Promise<User> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .insertOne({ ...user, email: user.email.toLowerCase() }, { session: db.mongo.session });
+      return user;
+    }
+
     await db.execute(
       `INSERT INTO users (
         id, tenant_id, name, email, phone, password_hash, role, status, default_vehicle_number, created_at
@@ -89,6 +135,24 @@ export const userRepository = {
     actor: Actor,
     input: { name: string; phone: string; defaultVehicleNumber?: string }
   ): Promise<User | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const setPayload: Partial<User> = {
+        name: input.name,
+        phone: input.phone,
+      };
+      if (input.defaultVehicleNumber !== undefined) {
+        setPayload.defaultVehicleNumber = input.defaultVehicleNumber;
+      }
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne(
+          { tenantId: actor.tenantId, id: actor.id, status: { $ne: 'deleted' } },
+          { $set: setPayload },
+          { session: db.mongo.session }
+        );
+      return this.findById(db, actor.tenantId, actor.id);
+    }
+
     await db.execute(
       `UPDATE users SET name = ?, phone = ?, default_vehicle_number = COALESCE(?, default_vehicle_number)
        WHERE tenant_id = ? AND id = ? AND status != 'deleted'`,
@@ -104,6 +168,25 @@ export const userRepository = {
   },
 
   async anonymizeSelf(db: DbExecutor, actor: Actor): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne(
+          { tenantId: actor.tenantId, id: actor.id },
+          {
+            $set: {
+              name: 'Deleted User',
+              email: `deleted_${actor.id}@anonymised.local`,
+              phone: '0000000000',
+              status: 'deleted',
+            },
+            $unset: { defaultVehicleNumber: '' },
+          },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute(
       `UPDATE users
        SET name = 'Deleted User',
@@ -121,14 +204,27 @@ export const userRepository = {
     actor: Actor,
     filters: { q?: string; status?: string }
   ): Promise<UserDTO[]> {
-    const rows = await db.query<UserRow>(
-      "SELECT * FROM users WHERE tenant_id = ? AND status != 'deleted' ORDER BY created_at DESC",
-      [actor.tenantId]
-    );
+    let allUsers: User[];
+    if (db.client === 'mongodb' && db.mongo) {
+      allUsers = await db.mongo.db
+        .collection<User>('users')
+        .find(
+          { tenantId: actor.tenantId, status: { $ne: 'deleted' } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
+    } else {
+      const rows = await db.query<UserRow>(
+        "SELECT * FROM users WHERE tenant_id = ? AND status != 'deleted' ORDER BY created_at DESC",
+        [actor.tenantId]
+      );
+      allUsers = rows.map(mapUserRow);
+    }
+
     const q = (filters.q || '').trim().toLowerCase();
     const statusFilter = filters.status || 'all';
-    return rows
-      .map(mapUserRow)
+    return allUsers
       .filter((u) => {
         const matchText =
           !q || u.name.toLowerCase().includes(q) || u.email.toLowerCase().includes(q);
@@ -145,6 +241,13 @@ export const userRepository = {
     userId: string,
     status: UserStatus
   ): Promise<User | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne({ tenantId, id: userId }, { $set: { status } }, { session: db.mongo.session });
+      return this.findById(db, tenantId, userId);
+    }
+
     await db.execute('UPDATE users SET status = ? WHERE tenant_id = ? AND id = ?', [
       status,
       tenantId,
@@ -159,6 +262,13 @@ export const userRepository = {
     userId: string,
     role: UserRole
   ): Promise<User | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne({ tenantId, id: userId }, { $set: { role } }, { session: db.mongo.session });
+      return this.findById(db, tenantId, userId);
+    }
+
     await db.execute('UPDATE users SET role = ? WHERE tenant_id = ? AND id = ?', [
       role,
       tenantId,
@@ -173,6 +283,17 @@ export const userRepository = {
     userId: string,
     passwordHash: string
   ): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne(
+          { tenantId, id: userId },
+          { $set: { passwordHash } },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute('UPDATE users SET password_hash = ? WHERE tenant_id = ? AND id = ?', [
       passwordHash,
       tenantId,
@@ -184,6 +305,13 @@ export const userRepository = {
     db: DbExecutor,
     attemptKey: string
   ): Promise<{ failures: number[]; lockedUntil?: number }> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const doc = await db.mongo.db
+        .collection<LoginAttemptDoc>('login_attempts')
+        .findOne({ attemptKey }, { projection: { _id: 0 }, session: db.mongo.session });
+      return doc ? { failures: doc.failures, lockedUntil: doc.lockedUntil } : { failures: [] };
+    }
+
     const row = await db.queryOne<{ failures_json: string; locked_until: number | null }>(
       'SELECT failures_json, locked_until FROM login_attempts WHERE attempt_key = ?',
       [attemptKey]
@@ -205,6 +333,17 @@ export const userRepository = {
     failures: number[],
     lockedUntil?: number
   ): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const updateDoc =
+        lockedUntil !== undefined
+          ? { $set: { attemptKey, failures, lockedUntil } }
+          : { $set: { attemptKey, failures }, $unset: { lockedUntil: '' as const } };
+      await db.mongo.db
+        .collection<LoginAttemptDoc>('login_attempts')
+        .updateOne({ attemptKey }, updateDoc, { upsert: true, session: db.mongo.session });
+      return;
+    }
+
     const existing = await db.queryOne<{ attempt_key: string }>(
       'SELECT attempt_key FROM login_attempts WHERE attempt_key = ?',
       [attemptKey]
@@ -229,6 +368,16 @@ export const userRepository = {
     userId: string,
     expiresAt: number
   ): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<ResetTokenDoc>('password_reset_tokens')
+        .insertOne(
+          { tokenHash, tenantId, userId, expiresAt, usedAt: null },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute(
       'INSERT INTO password_reset_tokens (token_hash, tenant_id, user_id, expires_at, used_at) VALUES (?, ?, ?, ?, NULL)',
       [tokenHash, tenantId, userId, expiresAt]
@@ -240,6 +389,15 @@ export const userRepository = {
     tenantId: string,
     tokenHash: string
   ): Promise<{ userId: string; expiresAt: number; usedAt: number | null } | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const doc = await db.mongo.db
+        .collection<ResetTokenDoc>('password_reset_tokens')
+        .findOne({ tenantId, tokenHash }, { projection: { _id: 0 }, session: db.mongo.session });
+      return doc
+        ? { userId: doc.userId, expiresAt: doc.expiresAt, usedAt: doc.usedAt }
+        : null;
+    }
+
     const row = await db.queryOne<{
       user_id: string;
       expires_at: number;
@@ -253,6 +411,17 @@ export const userRepository = {
   },
 
   async markResetTokenUsed(db: DbExecutor, tokenHash: string): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<ResetTokenDoc>('password_reset_tokens')
+        .updateOne(
+          { tokenHash },
+          { $set: { usedAt: Date.now() } },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute('UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?', [
       Date.now(),
       tokenHash,

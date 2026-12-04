@@ -7,10 +7,10 @@
 
 ## Completed
 - Persistent `/docs` context system (15 files including `MEMORY.md`).
-- Config (`env.ts`, `logger.ts`, `database.ts`), SQLite/MySQL schemas + seed (`schema.mysql.sql`, `schema.sqlite.sql`, `seed.ts`).
+- Config (`env.ts`, `logger.ts`, `database.ts`), MongoDB/SQLite/MySQL adapter + schemas + seed (`schema.mysql.sql`, `schema.sqlite.sql`, `seed.ts`, `seedCli.ts` via `npm run seed`, auto-selects `mongodb` when `MONGODB_URI` is set).
 - Security & error pipeline (`requestContext`, `securityHeaders`, `rateLimit`, `auth`, `csrf`, `rbac`, `errorHandler`, `validators/schemas.ts`).
 - All domain modules: Identity & Access, Search & Areas, Owner Listings, Transactional Bookings (`NFR-05` lock + idempotency + expiry job), Admin Moderation, Append-Only Audit Log, Abuse Reports, Notifications + async Email Queue (console + webhook + retry/DLQ), Privacy-Scoped CSV Export.
-- Full `src/services/apiClient.ts` + Vite `/api` proxy (`vite.config.ts`).
+- React frontend (`src/services/kumbhparkStore.tsx` + all pages) migrated to live `/api/v1` backend via `src/services/apiClient.ts` + Vite `/api` proxy (`vite.config.ts`).
 - Test suite (`14` tests / `6` suites) + live `backend/src/server.ts` HTTP/DB smoke check.
 
 ## In Progress
@@ -33,8 +33,7 @@
 - None. External SMTP/webhook email provider & managed MySQL credentials await PRD Open Question #6.
 
 ## Next Actions
-- Optionally migrate `src/services/kumbhparkStore.tsx` from localStorage to async `kumbhparkApi` calls when switching frontend persistence to live API mode.
-- Provision managed MySQL & email webhook/SMTP env secrets for staging/production deployment.
+- Provision managed MySQL (`DB_CLIENT=mysql`) & email webhook/SMTP env secrets for staging/production deployment.
 
 ## Important Files
 - `backend/src/app.ts` / `backend/src/server.ts` — Express app wiring, server bootstrap, expiry job.

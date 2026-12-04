@@ -23,7 +23,7 @@ export interface User {
   name: string;
   email: string;
   phone: string;
-  passwordHash: string;
+  passwordHash?: string;
   role: UserRole;
   status: UserStatus;
   defaultVehicleNumber?: string;
@@ -90,6 +90,13 @@ export interface Booking {
   idempotencyKey: string;
   createdAt: string;
   decidedAt?: string;
+  // Role-scoped projection fields returned by backend API
+  listingTitle?: string;
+  listingArea?: string;
+  hostName?: string;
+  hostPhone?: string;
+  visitorName?: string;
+  visitorPhone?: string;
 }
 
 export interface AuditLogEntry {

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { createDatabaseClient } from '../../src/config/database.ts';
 import { AppError } from '../../src/utils/appError.ts';
 import {
   hashPassword,
@@ -130,5 +131,34 @@ describe('Unit: Overlap & Duration Helpers', () => {
     assert.equal(intervalsOverlap('07:00', '10:00', '10:00', '13:00'), false);
     assert.equal(intervalsOverlap('07:00', '10:00', '09:59', '13:00'), true);
     assert.equal(computeHoursBetween('07:00', '10:30'), 3.5);
+  });
+});
+
+describe('Unit: MongoDB Database Adapter Guard', () => {
+  it('creates mongodb client and rejects unreplaced <db_password> URI placeholder', async () => {
+    const mongoDb = createDatabaseClient({
+      nodeEnv: 'test',
+      port: 0,
+      appUrl: 'http://localhost:3000',
+      tenantId: 'nashik-kumbh-2027',
+      sessionSecret: 'test-session-secret-with-at-least-32-characters',
+      sessionIdleTimeoutMs: 1800000,
+      dbClient: 'mongodb',
+      dbPath: ':memory:',
+      dbHost: '127.0.0.1',
+      dbPort: 3306,
+      dbUser: 'u',
+      dbPassword: '',
+      dbName: 'kumbhpark',
+      dbSsl: false,
+      mongodbUri: 'mongodb+srv://user:<db_password>@cluster1.example.mongodb.net/',
+      mongodbDbName: 'kumbhpark',
+      bookingExpiryHours: 24,
+      emailProvider: 'disabled',
+      emailWebhookUrl: '',
+      emailApiKey: '',
+    });
+    assert.equal(mongoDb.client, 'mongodb');
+    await assert.rejects(() => mongoDb.initSchema(), /Replace <db_password>/);
   });
 });

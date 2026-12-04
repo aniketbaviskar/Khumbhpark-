@@ -1,8 +1,12 @@
 import dotenv from 'dotenv';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { DEFAULT_TENANT_ID } from '../constants/index.ts';
 
-dotenv.config({ quiet: true } as dotenv.DotenvConfigOptions);
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, '..', '..', '..');
+
+dotenv.config({ path: path.join(REPO_ROOT, '.env'), quiet: true } as dotenv.DotenvConfigOptions);
 
 export interface EnvConfig {
   nodeEnv: 'development' | 'test' | 'production';
@@ -11,7 +15,7 @@ export interface EnvConfig {
   tenantId: string;
   sessionSecret: string;
   sessionIdleTimeoutMs: number;
-  dbClient: 'sqlite' | 'mysql';
+  dbClient: 'sqlite' | 'mysql' | 'mongodb';
   dbPath: string;
   dbHost: string;
   dbPort: number;
@@ -19,6 +23,8 @@ export interface EnvConfig {
   dbPassword: string;
   dbName: string;
   dbSsl: boolean;
+  mongodbUri: string;
+  mongodbDbName: string;
   bookingExpiryHours: number;
   emailProvider: 'console' | 'webhook' | 'disabled';
   emailWebhookUrl: string;
@@ -28,6 +34,14 @@ export interface EnvConfig {
 function parseNodeEnv(val?: string): EnvConfig['nodeEnv'] {
   if (val === 'production' || val === 'test') return val;
   return 'development';
+}
+
+function resolveDbClient(): EnvConfig['dbClient'] {
+  if (process.env.DB_CLIENT === 'mongodb') return 'mongodb';
+  if (process.env.DB_CLIENT === 'mysql') return 'mysql';
+  if (process.env.DB_CLIENT === 'sqlite') return 'sqlite';
+  if (process.env.MONGODB_URI) return 'mongodb';
+  return 'sqlite';
 }
 
 export function loadEnv(): EnvConfig {
@@ -45,14 +59,16 @@ export function loadEnv(): EnvConfig {
     tenantId: process.env.TENANT_ID || DEFAULT_TENANT_ID,
     sessionSecret,
     sessionIdleTimeoutMs: Number(process.env.SESSION_IDLE_TIMEOUT_MS || 30 * 60 * 1000),
-    dbClient: process.env.DB_CLIENT === 'mysql' ? 'mysql' : 'sqlite',
-    dbPath: process.env.DB_PATH || path.resolve(process.cwd(), 'backend', 'data', 'kumbhpark.db'),
+    dbClient: resolveDbClient(),
+    dbPath: process.env.DB_PATH || path.resolve(REPO_ROOT, 'backend', 'data', 'kumbhpark.db'),
     dbHost: process.env.DB_HOST || '127.0.0.1',
     dbPort: Number(process.env.DB_PORT || 3306),
     dbUser: process.env.DB_USER || 'kumbhpark_app',
     dbPassword: process.env.DB_PASSWORD || '',
     dbName: process.env.DB_NAME || 'kumbhpark',
     dbSsl: process.env.DB_SSL === 'true',
+    mongodbUri: process.env.MONGODB_URI || '',
+    mongodbDbName: process.env.MONGODB_DB_NAME || 'kumbhpark',
     bookingExpiryHours: Number(process.env.BOOKING_EXPIRY_HOURS || 24),
     emailProvider:
       process.env.EMAIL_PROVIDER === 'disabled'

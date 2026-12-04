@@ -47,6 +47,14 @@ export const notificationRepository = {
       read: false,
       createdAt: new Date().toISOString(),
     };
+
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<InAppNotification>('notifications')
+        .insertOne({ ...notif }, { session: db.mongo.session });
+      return notif;
+    }
+
     await db.execute(
       `INSERT INTO notifications (id, tenant_id, user_id, title, message, variant, is_read, created_at)
        VALUES (?, ?, ?, ?, ?, ?, 0, ?)`,
@@ -64,6 +72,18 @@ export const notificationRepository = {
   },
 
   async listForActor(db: DbExecutor, actor: Actor): Promise<InAppNotification[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<InAppNotification>('notifications')
+        .find(
+          { tenantId: actor.tenantId, userId: actor.id },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .limit(50)
+        .toArray();
+    }
+
     const rows = await db.query<NotificationRow>(
       `SELECT * FROM notifications
        WHERE tenant_id = ? AND user_id = ?
@@ -74,6 +94,17 @@ export const notificationRepository = {
   },
 
   async markAllRead(db: DbExecutor, actor: Actor): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<InAppNotification>('notifications')
+        .updateMany(
+          { tenantId: actor.tenantId, userId: actor.id, read: false },
+          { $set: { read: true } },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute(
       'UPDATE notifications SET is_read = 1 WHERE tenant_id = ? AND user_id = ? AND is_read = 0',
       [actor.tenantId, actor.id]

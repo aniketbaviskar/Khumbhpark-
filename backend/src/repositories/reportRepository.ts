@@ -41,6 +41,15 @@ export const reportRepository = {
     targetType: 'listing' | 'user',
     targetId: string
   ): Promise<AbuseReport | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .findOne(
+          { tenantId, targetType, targetId, status: { $ne: 'closed' } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+    }
+
     const row = await db.queryOne<ReportRow>(
       `SELECT * FROM abuse_reports
        WHERE tenant_id = ? AND target_type = ? AND target_id = ? AND status != 'closed'
@@ -51,6 +60,12 @@ export const reportRepository = {
   },
 
   async findById(db: DbExecutor, tenantId: string, id: string): Promise<AbuseReport | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .findOne({ tenantId, id }, { projection: { _id: 0 }, session: db.mongo.session });
+    }
+
     const row = await db.queryOne<ReportRow>(
       'SELECT * FROM abuse_reports WHERE tenant_id = ? AND id = ?',
       [tenantId, id]
@@ -77,6 +92,13 @@ export const reportRepository = {
       createdAt: now,
       updatedAt: now,
     };
+
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .insertOne({ ...report }, { session: db.mongo.session });
+      return report;
+    }
 
     await db.execute(
       `INSERT INTO abuse_reports (
@@ -112,6 +134,17 @@ export const reportRepository = {
     const reportCount = alreadyReported ? existing.reportCount : existing.reportCount + 1;
     const updatedAt = new Date().toISOString();
 
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .updateOne(
+          { tenantId: actor.tenantId, id: existing.id },
+          { $set: { reporterIds, reasons, reportCount, updatedAt } },
+          { session: db.mongo.session }
+        );
+      return { ...existing, reporterIds, reasons, reportCount, updatedAt };
+    }
+
     await db.execute(
       `UPDATE abuse_reports
        SET reporter_ids_json = ?, reasons_json = ?, report_count = ?, updated_at = ?
@@ -136,6 +169,14 @@ export const reportRepository = {
   },
 
   async listForAdmin(db: DbExecutor, actor: Actor): Promise<AbuseReport[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .find({ tenantId: actor.tenantId }, { projection: { _id: 0 }, session: db.mongo.session })
+        .sort({ updatedAt: -1 })
+        .toArray();
+    }
+
     const rows = await db.query<ReportRow>(
       'SELECT * FROM abuse_reports WHERE tenant_id = ? ORDER BY updated_at DESC',
       [actor.tenantId]
@@ -151,6 +192,19 @@ export const reportRepository = {
     note: string
   ): Promise<AbuseReport | null> {
     const now = new Date().toISOString();
+
+    if (db.client === 'mongodb' && db.mongo) {
+      const res = await db.mongo.db
+        .collection<AbuseReport>('abuse_reports')
+        .updateOne(
+          { tenantId: actor.tenantId, id: reportId },
+          { $set: { status, resolutionNote: note, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      if (res.matchedCount === 0) return null;
+      return this.findById(db, actor.tenantId, reportId);
+    }
+
     const res = await db.execute(
       `UPDATE abuse_reports SET status = ?, resolution_note = ?, updated_at = ?
        WHERE tenant_id = ? AND id = ?`,

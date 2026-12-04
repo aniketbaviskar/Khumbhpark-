@@ -41,3 +41,10 @@
 - **Alternatives considered:** Removing demo login entirely or leaving it enabled in production (unacceptable security risk).
 - **Impact:** Evaluators can test roles locally; production requires real email + password credentials.
 - **Date:** 2026-12-04
+
+## DEC-007
+- **Decision:** Add native MongoDB driver (`mongodb`) adapter (`DB_CLIENT=mongodb` / auto-selected when `MONGODB_URI` is set) alongside the SQLite/MySQL SQL adapter, and wire `src/services/kumbhparkStore.tsx` directly to `/api/v1` via `src/services/apiClient.ts`.
+- **Why:** User explicitly requested connecting both frontend and backend to MongoDB (`MONGODB_URI`) while preserving zero-setup offline SQLite tests and production MySQL schema compatibility.
+- **Alternatives considered:** Removing SQLite/MySQL (would break offline CI tests without MongoDB Atlas credentials and diverge from the PRD baseline).
+- **Impact:** All repositories, seed CLI (`npm run seed`), and session auth work identically across MongoDB, SQLite, and MySQL.
+- **Date:** 2026-12-04

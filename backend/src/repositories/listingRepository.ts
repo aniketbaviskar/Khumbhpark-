@@ -6,6 +6,7 @@ import {
   ParkingPhoto,
   ParkingSpace,
   PublicParkingProjection,
+  User,
   VehicleType,
 } from '../models/types.ts';
 import { formatHostPublicName } from '../utils/time.ts';
@@ -89,8 +90,32 @@ function mapPublicRow(row: ListingRow): PublicParkingProjection {
   };
 }
 
+function projectMongoListing(space: ParkingSpace, ownerName: string): PublicParkingProjection {
+  return {
+    id: space.id,
+    title: space.title,
+    area: space.area,
+    landmarkNote: space.landmarkNote,
+    description: space.description,
+    vehicleType: space.vehicleType,
+    pricePerHour: space.pricePerHour,
+    capacity: space.capacity,
+    hostDisplayName: formatHostPublicName(ownerName),
+    approxCoords: space.approxCoords,
+    photos: space.photos,
+    createdAt: space.createdAt,
+  };
+}
+
 export const listingRepository = {
   async listActiveAreas(db: DbExecutor, tenantId: string): Promise<ManagedArea[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<ManagedArea>('areas')
+        .find({ tenantId, active: true }, { projection: { _id: 0 }, session: db.mongo.session })
+        .toArray();
+    }
+
     const rows = await db.query<{
       id: string;
       tenant_id: string;
@@ -108,6 +133,29 @@ export const listingRepository = {
   },
 
   async listPublic(db: DbExecutor, tenantId: string): Promise<PublicParkingProjection[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const spaces = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId, status: 'approved', available: true, suspendedByAdmin: false },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .toArray();
+      if (spaces.length === 0) return [];
+      const ownerIds = [...new Set(spaces.map((s) => s.ownerId))];
+      const owners = await db.mongo.db
+        .collection<User>('users')
+        .find(
+          { tenantId, id: { $in: ownerIds }, status: 'active' },
+          { projection: { _id: 0, id: 1, name: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const ownerMap = new Map(owners.map((o) => [o.id, o.name]));
+      return spaces
+        .filter((s) => ownerMap.has(s.ownerId))
+        .map((s) => projectMongoListing(s, ownerMap.get(s.ownerId) || 'Local Host'));
+    }
+
     const rows = await db.query<ListingRow>(
       `SELECT p.*, u.name AS owner_name
        FROM parking_spaces p
@@ -127,6 +175,24 @@ export const listingRepository = {
     tenantId: string,
     id: string
   ): Promise<PublicParkingProjection | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const space = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .findOne(
+          { tenantId, id, status: 'approved', available: true, suspendedByAdmin: false },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+      if (!space) return null;
+      const owner = await db.mongo.db
+        .collection<User>('users')
+        .findOne(
+          { tenantId, id: space.ownerId, status: 'active' },
+          { projection: { _id: 0, name: 1 }, session: db.mongo.session }
+        );
+      if (!owner) return null;
+      return projectMongoListing(space, owner.name);
+    }
+
     const row = await db.queryOne<ListingRow>(
       `SELECT p.*, u.name AS owner_name
        FROM parking_spaces p
@@ -148,6 +214,12 @@ export const listingRepository = {
     id: string,
     forUpdate = false
   ): Promise<ParkingSpace | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .findOne({ tenantId, id }, { projection: { _id: 0 }, session: db.mongo.session });
+    }
+
     const suffix = forUpdate ? db.forUpdateSuffix() : '';
     const row = await db.queryOne<ListingRow>(
       `SELECT * FROM parking_spaces WHERE tenant_id = ? AND id = ?${suffix}`,
@@ -157,6 +229,17 @@ export const listingRepository = {
   },
 
   async listByOwner(db: DbExecutor, actor: Actor): Promise<ParkingSpace[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId: actor.tenantId, ownerId: actor.id, status: { $ne: 'removed' } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
+    }
+
     const rows = await db.query<ListingRow>(
       `SELECT * FROM parking_spaces
        WHERE tenant_id = ? AND owner_id = ? AND status != 'removed'
@@ -171,6 +254,20 @@ export const listingRepository = {
     actor: Actor,
     listingId: string
   ): Promise<ParkingSpace | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .findOne(
+          {
+            tenantId: actor.tenantId,
+            id: listingId,
+            ownerId: actor.id,
+            status: { $ne: 'removed' },
+          },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+    }
+
     const row = await db.queryOne<ListingRow>(
       `SELECT * FROM parking_spaces
        WHERE tenant_id = ? AND id = ? AND owner_id = ? AND status != 'removed'`,
@@ -180,6 +277,18 @@ export const listingRepository = {
   },
 
   async create(db: DbExecutor, actor: Actor, space: ParkingSpace): Promise<ParkingSpace> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const doc: ParkingSpace = {
+        ...space,
+        tenantId: actor.tenantId,
+        ownerId: actor.id,
+      };
+      await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .insertOne({ ...doc }, { session: db.mongo.session });
+      return doc;
+    }
+
     await db.execute(
       `INSERT INTO parking_spaces (
         id, tenant_id, owner_id, title, area, landmark_note, description,
@@ -217,6 +326,35 @@ export const listingRepository = {
     actor: Actor,
     space: ParkingSpace
   ): Promise<ParkingSpace | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const setObj: Record<string, unknown> = {
+        title: space.title,
+        area: space.area,
+        landmarkNote: space.landmarkNote,
+        description: space.description,
+        vehicleType: space.vehicleType,
+        pricePerHour: space.pricePerHour,
+        capacity: space.capacity,
+        status: space.status,
+        updatedAt: space.updatedAt,
+      };
+      const unsetObj: Record<string, ''> = {};
+      if (space.rejectionReason !== undefined) setObj.rejectionReason = space.rejectionReason;
+      else unsetObj.rejectionReason = '';
+      if (space.approxCoords !== undefined) setObj.approxCoords = space.approxCoords;
+      else unsetObj.approxCoords = '';
+      if (space.photos !== undefined) setObj.photos = space.photos;
+      else unsetObj.photos = '';
+
+      const res = await db.mongo.db.collection<ParkingSpace>('parking_spaces').updateOne(
+        { tenantId: actor.tenantId, id: space.id, ownerId: actor.id },
+        Object.keys(unsetObj).length > 0 ? { $set: setObj, $unset: unsetObj } : { $set: setObj },
+        { session: db.mongo.session }
+      );
+      if (res.matchedCount === 0) return null;
+      return this.findById(db, actor.tenantId, space.id);
+    }
+
     const res = await db.execute(
       `UPDATE parking_spaces
        SET title = ?, area = ?, landmark_note = ?, description = ?,
@@ -254,6 +392,18 @@ export const listingRepository = {
     available: boolean
   ): Promise<ParkingSpace | null> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      const res = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne(
+          { tenantId: actor.tenantId, id: listingId, ownerId: actor.id },
+          { $set: { available, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      if (res.matchedCount === 0) return null;
+      return this.findById(db, actor.tenantId, listingId);
+    }
+
     const res = await db.execute(
       `UPDATE parking_spaces SET available = ?, updated_at = ?
        WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
@@ -265,6 +415,17 @@ export const listingRepository = {
 
   async softRemoveOwned(db: DbExecutor, actor: Actor, listingId: string): Promise<boolean> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      const res = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne(
+          { tenantId: actor.tenantId, id: listingId, ownerId: actor.id },
+          { $set: { status: 'removed', available: false, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      return res.matchedCount > 0;
+    }
+
     const res = await db.execute(
       `UPDATE parking_spaces SET status = 'removed', available = 0, updated_at = ?
        WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
@@ -275,6 +436,17 @@ export const listingRepository = {
 
   async softRemoveAllByOwner(db: DbExecutor, tenantId: string, ownerId: string): Promise<void> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateMany(
+          { tenantId, ownerId },
+          { $set: { status: 'removed', available: false, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+
     await db.execute(
       `UPDATE parking_spaces SET status = 'removed', available = 0, updated_at = ?
        WHERE tenant_id = ? AND owner_id = ?`,
@@ -287,23 +459,35 @@ export const listingRepository = {
     actor: Actor,
     filters: { q?: string; status?: string }
   ): Promise<ParkingSpace[]> {
-    const rows = await db.query<ListingRow>(
-      "SELECT * FROM parking_spaces WHERE tenant_id = ? AND status != 'removed' ORDER BY created_at DESC",
-      [actor.tenantId]
-    );
+    let allSpaces: ParkingSpace[];
+    if (db.client === 'mongodb' && db.mongo) {
+      allSpaces = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId: actor.tenantId, status: { $ne: 'removed' } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
+    } else {
+      const rows = await db.query<ListingRow>(
+        "SELECT * FROM parking_spaces WHERE tenant_id = ? AND status != 'removed' ORDER BY created_at DESC",
+        [actor.tenantId]
+      );
+      allSpaces = rows.map(mapListingRow);
+    }
+
     const q = (filters.q || '').trim().toLowerCase();
     const statusFilter = filters.status || 'all';
 
-    return rows
-      .map(mapListingRow)
-      .filter((s) => {
-        const matchText =
-          !q || s.title.toLowerCase().includes(q) || s.area.toLowerCase().includes(q);
-        const matchStatus =
-          statusFilter === 'all' ||
-          (statusFilter === 'suspended' ? s.suspendedByAdmin : s.status === statusFilter);
-        return matchText && matchStatus;
-      });
+    return allSpaces.filter((s) => {
+      const matchText =
+        !q || s.title.toLowerCase().includes(q) || s.area.toLowerCase().includes(q);
+      const matchStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'suspended' ? s.suspendedByAdmin : s.status === statusFilter);
+      return matchText && matchStatus;
+    });
   },
 
   async moderateByAdmin(
@@ -314,6 +498,19 @@ export const listingRepository = {
     reason?: string
   ): Promise<ParkingSpace | null> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      const updateDoc =
+        decision === 'rejected' && reason
+          ? { $set: { status: decision, rejectionReason: reason, updatedAt: now } }
+          : { $set: { status: decision, updatedAt: now }, $unset: { rejectionReason: '' as const } };
+      await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne({ tenantId: actor.tenantId, id: listingId }, updateDoc, {
+          session: db.mongo.session,
+        });
+      return this.findById(db, actor.tenantId, listingId);
+    }
+
     await db.execute(
       `UPDATE parking_spaces
        SET status = ?, rejection_reason = ?, updated_at = ?
@@ -336,6 +533,17 @@ export const listingRepository = {
     suspended: boolean
   ): Promise<ParkingSpace | null> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne(
+          { tenantId: actor.tenantId, id: listingId },
+          { $set: { suspendedByAdmin: suspended, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      return this.findById(db, actor.tenantId, listingId);
+    }
+
     await db.execute(
       `UPDATE parking_spaces
        SET suspended_by_admin = ?, updated_at = ?

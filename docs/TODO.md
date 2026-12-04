@@ -23,5 +23,6 @@
 - [x] Concurrency test (50 parallel booking requests per NFR-05)
 - [x] Add Vite `/api` proxy and complete typed `src/services/apiClient.ts`
 - [x] Verify live backend server startup, DB connection, auth/RBAC/validation flows, and production build
-- [ ] Replace `src/services/kumbhparkStore.tsx` synchronous localStorage store with async `kumbhparkApi` calls when ready to switch frontend persistence mode
+- [x] Migrate `src/services/kumbhparkStore.tsx` and React pages to live `/api/v1` backend via `kumbhparkApi`
+- [x] Add `npm run seed` CLI (`backend/src/db/seedCli.ts`, `backend/package.json`) with `SEED_DEMO_PASSWORD` support
 - [!] Production email webhook/SMTP credentials & managed MySQL credentials (awaiting PRD Open Question #6)

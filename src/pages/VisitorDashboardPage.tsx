@@ -52,19 +52,19 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
     return null;
   }
 
-  const handleCancel = (bookingId: string) => {
-    const res = cancelBooking(bookingId);
+  const handleCancel = async (bookingId: string) => {
+    const res = await cancelBooking(bookingId);
     setActionMsg({ ok: res.ok, text: res.message });
   };
 
-  const handleProfileSave = (e: React.FormEvent) => {
+  const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = updateProfile({ name, phone, defaultVehicleNumber: defaultVehicle });
+    const res = await updateProfile({ name, phone, defaultVehicleNumber: defaultVehicle });
     setProfileMsg({ ok: res.ok, text: res.message });
   };
 
-  const handleDeleteAccount = () => {
-    const res = requestAccountDeletion();
+  const handleDeleteAccount = async () => {
+    const res = await requestAccountDeletion();
     if (!res.ok) {
       setProfileMsg({ ok: false, text: res.message });
     } else {
@@ -184,6 +184,10 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
             {myBookings.map((booking) => {
               const space = listings.find((s) => s.id === booking.parkingId);
               const owner = users.find((u) => u.id === space?.ownerId);
+              const spaceTitle = booking.listingTitle || space?.title || 'Parking space';
+              const spaceArea = booking.listingArea || space?.area;
+              const hostName = booking.hostName || owner?.name;
+              const hostPhone = booking.hostPhone || owner?.phone;
               const canCancel =
                 (booking.status === 'pending' || booking.status === 'accepted') &&
                 isFutureBookingDate(booking.date, booking.endTime);
@@ -197,7 +201,7 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
                     <header className="flex items-start justify-between gap-3">
                       <div className="min-w-0">
                         <h2 className="font-display text-lg font-semibold text-[#1B1C1A] truncate">
-                          {space?.title || 'Parking space'}
+                          {spaceTitle}
                         </h2>
                         <p className="font-mono text-xs text-[#57423A] tabular-nums">
                           {booking.status === 'accepted' ? `Ref: ${booking.referenceCode} · ` : ''}
@@ -216,13 +220,13 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
                     </div>
 
                     {/* FR-BOOK-08 / FR-BOOK-10: Host PII & payment terms shown when accepted */}
-                    {booking.status === 'accepted' && owner && (
+                    {booking.status === 'accepted' && hostName && hostPhone && (
                       <div className="bg-[#F5F3F0] rounded-lg p-3 text-xs text-[#1B1C1A] flex flex-col gap-1">
                         <span>
-                          <strong>Host:</strong> {owner.name} (+91 {owner.phone})
+                          <strong>Host:</strong> {hostName} (+91 {hostPhone})
                         </span>
                         <span className="text-[#57423A]">
-                          Area: {space?.area} · Pay host directly in cash or UPI upon arrival.
+                          Area: {spaceArea} · Pay host directly in cash or UPI upon arrival.
                         </span>
                       </div>
                     )}

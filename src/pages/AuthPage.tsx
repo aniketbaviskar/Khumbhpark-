@@ -53,14 +53,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     else onNavigate({ name: 'visitor' });
   };
 
-  const handleLogin = (e: React.FormEvent) => {
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setFeedback(null);
     clearSessionExpiredNotice();
 
-    const res = login(loginEmail, loginPassword);
+    const res = await login(loginEmail, loginPassword);
     if (res.ok && res.data) {
       routeAfterAuth(res.data.role);
     } else {
@@ -69,13 +69,13 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setSubmitting(false);
   };
 
-  const handleRegister = (e: React.FormEvent) => {
+  const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setFeedback(null);
 
-    const res = register({
+    const res = await register({
       name: regName,
       email: regEmail,
       phone: regPhone,
@@ -91,14 +91,14 @@ export const AuthPage: React.FC<AuthPageProps> = ({
     setSubmitting(false);
   };
 
-  const handleReset = (e: React.FormEvent) => {
+  const handleReset = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = requestPasswordReset(resetEmail);
+    const res = await requestPasswordReset(resetEmail);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleDemoLogin = (role: UserRole) => {
-    const user = quickSwitchDemoUser(role);
+  const handleDemoLogin = async (role: UserRole) => {
+    const user = await quickSwitchDemoUser(role);
     if (user) routeAfterAuth(user.role);
   };
 

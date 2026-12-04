@@ -5,7 +5,7 @@ Free community-owned private parking marketplace connecting Nashik Kumbh Mela 20
 ## Tech Stack
 - **Frontend:** React 19, TypeScript, Vite 8, Tailwind CSS v4 (`src/`)
 - **Backend:** Node.js 24, Express 4, TypeScript (`backend/src/`)
-- **Database:** MySQL (`mysql2` + `backend/src/db/schema.mysql.sql`) or built-in SQLite (`node:sqlite` + `backend/src/db/schema.sqlite.sql`) for local dev & tests
+- **Database:** MongoDB (`MONGODB_URI`), SQLite (`node:sqlite` local default), or MySQL (`mysql2` + `backend/src/db/schema.mysql.sql`)
 
 ## Requirements
 - Node.js `>= 22.5` (tested on Node `v24.11.0`)
@@ -19,6 +19,10 @@ Free community-owned private parking marketplace connecting Nashik Kumbh Mela 20
 2. Copy `.env.example` to `.env` and configure secrets (`SESSION_SECRET`, `DB_CLIENT`, etc.).
 
 ## Running Locally
+- **Seed Database (optional; server also auto-seeds if empty):**
+  ```bash
+  npm run seed
+  ```
 - **Backend API (`http://localhost:4000`):**
   ```bash
   npm run server

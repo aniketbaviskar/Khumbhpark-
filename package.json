@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "server": "tsx backend/src/server.ts",
-    "start": "NODE_ENV=production tsx backend/src/server.ts",
+    "seed": "tsx backend/src/db/seedCli.ts",
+    "start": "node -e \"process.env.NODE_ENV='production'; import('tsx/cli')\" backend/src/server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -20,6 +21,7 @@
     "dotenv": "^17.2.3",
     "express": "^4.21.2",
     "lucide-react": "^0.546.0",
+    "mongodb": "^7.10.0",
     "motion": "^12.23.24",
     "mysql2": "^3.26.1",
     "react": "^19.0.1",

@@ -94,7 +94,7 @@ export const ListingFormPage: React.FC<ListingFormPageProps> = ({
     e.target.value = '';
   };
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
@@ -122,7 +122,7 @@ export const ListingFormPage: React.FC<ListingFormPageProps> = ({
       photos,
     };
 
-    const res = existing ? updateListing(existing.id, payload) : createListing(payload);
+    const res = existing ? await updateListing(existing.id, payload) : await createListing(payload);
     if (res.ok) {
       onNavigate({ name: 'owner' });
     } else {

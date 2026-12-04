@@ -66,6 +66,13 @@ export const auditRepository = {
       timestamp: new Date().toISOString(),
     };
 
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<AuditLogEntry>('audit_logs')
+        .insertOne({ ...full }, { session: db.mongo.session });
+      return full;
+    }
+
     await db.execute(
       `INSERT INTO audit_logs (
         id, tenant_id, actor_id, actor_name, actor_role, action,
@@ -92,6 +99,15 @@ export const auditRepository = {
   },
 
   async list(db: DbExecutor, actor: Actor, limit = 200): Promise<AuditLogEntry[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<AuditLogEntry>('audit_logs')
+        .find({ tenantId: actor.tenantId }, { projection: { _id: 0 }, session: db.mongo.session })
+        .sort({ timestamp: -1 })
+        .limit(limit)
+        .toArray();
+    }
+
     const rows = await db.query<AuditRow>(
       `SELECT * FROM audit_logs WHERE tenant_id = ? ORDER BY timestamp DESC LIMIT ?`,
       [actor.tenantId, limit]

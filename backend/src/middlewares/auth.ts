@@ -3,6 +3,7 @@ import { EnvConfig } from '../config/env.ts';
 import { SESSION_COOKIE_NAME } from '../constants/index.ts';
 import { DatabaseClient } from '../config/database.ts';
 import { UserRole } from '../models/types.ts';
+import { userRepository } from '../repositories/userRepository.ts';
 import { AppError } from '../utils/appError.ts';
 import { clearCookie, parseCookies, setCookie } from '../utils/cookies.ts';
 import { verifyHmacPayload, signHmacPayload } from '../utils/crypto.ts';
@@ -64,16 +65,7 @@ export function createSessionMiddleware(db: DatabaseClient, cfg: EnvConfig) {
         return;
       }
 
-      const userRow = await db.queryOne<{
-        id: string;
-        name: string;
-        role: UserRole;
-        status: string;
-        tenant_id: string;
-      }>(
-        'SELECT id, name, role, status, tenant_id FROM users WHERE id = ? AND tenant_id = ?',
-        [payload.uid, req.tenantId]
-      );
+      const userRow = await userRepository.findById(db, req.tenantId, payload.uid);
 
       if (!userRow || userRow.status !== 'active') {
         clearCookie(res, SESSION_COOKIE_NAME, cfg.nodeEnv === 'production');
@@ -88,7 +80,7 @@ export function createSessionMiddleware(db: DatabaseClient, cfg: EnvConfig) {
       req.actor = {
         id: userRow.id,
         role: userRow.role,
-        tenantId: userRow.tenant_id,
+        tenantId: userRow.tenantId,
         name: userRow.name,
         requestId: req.requestId,
       };
@@ -98,7 +90,7 @@ export function createSessionMiddleware(db: DatabaseClient, cfg: EnvConfig) {
         issueSessionCookie(res, cfg, {
           id: userRow.id,
           role: userRow.role,
-          tenantId: userRow.tenant_id,
+          tenantId: userRow.tenantId,
         });
       }
 

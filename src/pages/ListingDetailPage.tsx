@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -30,12 +30,25 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
   const {
     currentUser,
     getPublicListingById,
-    checkSlotAvailability,
+    fetchPublicListingById,
+    fetchSlotAvailability,
     requestBooking,
     submitAbuseReport,
   } = useKumbhPark();
 
-  const listing = getPublicListingById(listingId);
+  const cachedListing = getPublicListingById(listingId);
+  const [fetchedListing, setFetchedListing] = useState(cachedListing);
+  const listing = cachedListing || fetchedListing;
+
+  useEffect(() => {
+    let active = true;
+    fetchPublicListingById(listingId).then((res) => {
+      if (active) setFetchedListing(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [listingId, fetchPublicListingById]);
 
   const [date, setDate] = useState('2027-08-14');
   const [startTime, setStartTime] = useState('07:00');
@@ -58,10 +71,25 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
 
   const hours = useMemo(() => computeHoursBetween(startTime, endTime), [startTime, endTime]);
 
-  const slotCheck = useMemo(() => {
-    if (!listing) return { available: false, remainingCapacity: 0 };
-    return checkSlotAvailability(listing.id, date, startTime, endTime);
-  }, [listing, checkSlotAvailability, date, startTime, endTime]);
+  const [slotCheck, setSlotCheck] = useState<{
+    available: boolean;
+    remainingCapacity: number;
+    reason?: string;
+  }>({ available: true, remainingCapacity: listing?.capacity ?? 0 });
+
+  useEffect(() => {
+    if (!listing) {
+      setSlotCheck({ available: false, remainingCapacity: 0 });
+      return;
+    }
+    let active = true;
+    fetchSlotAvailability(listing.id, date, startTime, endTime).then((res) => {
+      if (active) setSlotCheck(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [listing, fetchSlotAvailability, date, startTime, endTime]);
 
   // FR-SRCH-06: Non-approved, paused, or missing listing returns 404
   if (!listing) {
@@ -92,13 +120,13 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
     );
   }
 
-  const handleBookingSubmit = (e: React.FormEvent) => {
+  const handleBookingSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
     setSubmitting(true);
     setFeedback(null);
 
-    const res = requestBooking({
+    const res = await requestBooking({
       parkingId: listing.id,
       date,
       startTime,
@@ -114,15 +142,17 @@ export const ListingDetailPage: React.FC<ListingDetailPageProps> = ({
         refCode: res.data.referenceCode,
       });
       setIdempotencyKey(`req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`);
+      const refreshed = await fetchSlotAvailability(listing.id, date, startTime, endTime);
+      setSlotCheck(refreshed);
     } else {
       setFeedback({ ok: false, message: res.message });
     }
     setSubmitting(false);
   };
 
-  const handleReportSubmit = (e: React.FormEvent) => {
+  const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const res = submitAbuseReport('listing', listing.id, reportReason);
+    const res = await submitAbuseReport('listing', listing.id, reportReason);
     setReportFeedback(res.message);
     if (res.ok) {
       setReportReason('');

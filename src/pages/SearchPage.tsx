@@ -19,7 +19,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({
   initialMaxPrice = '',
   onNavigate,
 }) => {
-  const { areas, searchPublicListings } = useKumbhPark();
+  const { areas, searchPublicListings, fetchSearchResults } = useKumbhPark();
 
   const [area, setArea] = useState(initialArea);
   const [vehicle, setVehicle] = useState<'all' | 'car' | 'bike'>(initialVehicle);
@@ -30,6 +30,12 @@ export const SearchPage: React.FC<SearchPageProps> = ({
   const [endTime, setEndTime] = useState('');
   const [hideUnavailableWindow, setHideUnavailableWindow] = useState(false);
   const [page, setPage] = useState(1);
+  const [apiSearch, setApiSearch] = useState<{
+    results: ReturnType<typeof searchPublicListings>['results'];
+    totalPages: number;
+    total: number;
+    priceWarning: string | null;
+  } | null>(null);
 
   useEffect(() => {
     setArea(initialArea);
@@ -38,7 +44,28 @@ export const SearchPage: React.FC<SearchPageProps> = ({
     setPage(1);
   }, [initialArea, initialVehicle, initialMaxPrice]);
 
-  const { results, priceWarning } = useMemo(() => {
+  useEffect(() => {
+    let active = true;
+    fetchSearchResults({
+      area,
+      vehicle,
+      maxPrice,
+      sort: sortBy,
+      date: date || undefined,
+      startTime: startTime || undefined,
+      endTime: endTime || undefined,
+      hideUnavailable: hideUnavailableWindow,
+      page,
+      limit: PAGE_SIZE,
+    }).then((res) => {
+      if (active) setApiSearch(res);
+    });
+    return () => {
+      active = false;
+    };
+  }, [fetchSearchResults, area, vehicle, maxPrice, sortBy, date, startTime, endTime, hideUnavailableWindow, page]);
+
+  const fallback = useMemo(() => {
     return searchPublicListings({
       area,
       vehicle,
@@ -50,14 +77,15 @@ export const SearchPage: React.FC<SearchPageProps> = ({
     });
   }, [searchPublicListings, area, vehicle, maxPrice, sortBy, date, startTime, endTime]);
 
-  const displayedResults = useMemo(() => {
-    if (!hideUnavailableWindow) return results;
-    return results.filter((r) => r.windowAvailable);
-  }, [results, hideUnavailableWindow]);
-
-  const totalPages = Math.max(1, Math.ceil(displayedResults.length / PAGE_SIZE));
+  const priceWarning = apiSearch ? apiSearch.priceWarning : fallback.priceWarning;
+  const displayedResults = apiSearch ? apiSearch.results : fallback.results;
+  const totalPages = apiSearch
+    ? apiSearch.totalPages
+    : Math.max(1, Math.ceil(displayedResults.length / PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
-  const paginated = displayedResults.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  const paginated = apiSearch
+    ? apiSearch.results
+    : displayedResults.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
 
   const resetFilters = () => {
     setArea('');

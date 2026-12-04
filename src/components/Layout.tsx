@@ -61,11 +61,11 @@ export const Layout: React.FC<LayoutProps> = ({ currentRoute, onNavigate, childr
     { label: 'Help & Safety', route: { name: 'help' }, active: currentRoute.name === 'help' },
   ];
 
-  const handlePrimaryAction = () => {
+  const handlePrimaryAction = async () => {
     if (!currentUser) {
       navigateAndClose({ name: 'auth', mode: 'login' });
     } else {
-      logout();
+      await logout();
       navigateAndClose({ name: 'home' });
     }
   };

@@ -1,5 +1,5 @@
 import { DbExecutor } from '../config/database.ts';
-import { Actor, Booking, BookingStatus } from '../models/types.ts';
+import { Actor, Booking, BookingStatus, ParkingSpace, User } from '../models/types.ts';
 import { isFutureBookingEndIST } from '../utils/time.ts';
 
 interface BookingRow {
@@ -62,6 +62,12 @@ export const bookingRepository = {
     id: string,
     forUpdate = false
   ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<Booking>('bookings')
+        .findOne({ tenantId, id }, { projection: { _id: 0 }, session: db.mongo.session });
+    }
+
     const suffix = forUpdate ? db.forUpdateSuffix() : '';
     const row = await db.queryOne<BookingRow>(
       `SELECT * FROM bookings WHERE tenant_id = ? AND id = ?${suffix}`,
@@ -75,6 +81,15 @@ export const bookingRepository = {
     tenantId: string,
     idempotencyKey: string
   ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<Booking>('bookings')
+        .findOne(
+          { tenantId, idempotencyKey },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        );
+    }
+
     const row = await db.queryOne<BookingRow>(
       'SELECT * FROM bookings WHERE tenant_id = ? AND idempotency_key = ?',
       [tenantId, idempotencyKey]
@@ -83,8 +98,8 @@ export const bookingRepository = {
   },
 
   /**
-   * Overlap check using SQL half-open interval intersection:
-   * start_time < reqEnd AND end_time > reqStart (adjacent slots allowed).
+   * Overlap check using half-open interval intersection:
+   * startTime < reqEnd AND endTime > reqStart (adjacent slots allowed).
    */
   async countOverlapping(
     db: DbExecutor,
@@ -96,6 +111,23 @@ export const bookingRepository = {
     statuses: BookingStatus[],
     excludeBookingId?: string
   ): Promise<number> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const filter: Record<string, unknown> = {
+        tenantId,
+        parkingId,
+        date,
+        startTime: { $lt: endTime },
+        endTime: { $gt: startTime },
+        status: { $in: statuses },
+      };
+      if (excludeBookingId) {
+        filter.id = { $ne: excludeBookingId };
+      }
+      return db.mongo.db
+        .collection<Booking>('bookings')
+        .countDocuments(filter, { session: db.mongo.session });
+    }
+
     const placeholders = statuses.map(() => '?').join(',');
     const params: (string | number)[] = [
       tenantId,
@@ -121,6 +153,14 @@ export const bookingRepository = {
   },
 
   async create(db: DbExecutor, actor: Actor, booking: Booking): Promise<Booking> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const doc: Booking = { ...booking, tenantId: actor.tenantId, visitorId: actor.id };
+      await db.mongo.db
+        .collection<Booking>('bookings')
+        .insertOne({ ...doc }, { session: db.mongo.session });
+      return doc;
+    }
+
     await db.execute(
       `INSERT INTO bookings (
         id, tenant_id, reference_code, parking_id, visitor_id, booking_date,
@@ -150,6 +190,50 @@ export const bookingRepository = {
   },
 
   async listByVisitor(db: DbExecutor, actor: Actor): Promise<VisitorBookingView[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const bookings = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          { tenantId: actor.tenantId, visitorId: actor.id },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
+      if (bookings.length === 0) return [];
+
+      const spaceIds = [...new Set(bookings.map((b) => b.parkingId))];
+      const spaces = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId: actor.tenantId, id: { $in: spaceIds } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .toArray();
+      const spaceMap = new Map(spaces.map((s) => [s.id, s]));
+
+      const ownerIds = [...new Set(spaces.map((s) => s.ownerId))];
+      const owners = await db.mongo.db
+        .collection<User>('users')
+        .find(
+          { tenantId: actor.tenantId, id: { $in: ownerIds } },
+          { projection: { _id: 0, id: 1, name: 1, phone: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const ownerMap = new Map(owners.map((o) => [o.id, o]));
+
+      return bookings.map((b) => {
+        const space = spaceMap.get(b.parkingId);
+        const owner = space ? ownerMap.get(space.ownerId) : undefined;
+        return {
+          ...b,
+          listingTitle: space?.title || 'Parking space',
+          listingArea: space?.area || '',
+          hostName: b.status === 'accepted' ? owner?.name : undefined,
+          hostPhone: b.status === 'accepted' ? owner?.phone : undefined,
+        };
+      });
+    }
+
     const rows = await db.query<
       BookingRow & {
         listing_title: string;
@@ -179,6 +263,48 @@ export const bookingRepository = {
   },
 
   async listForOwner(db: DbExecutor, actor: Actor): Promise<OwnerBookingView[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const spaces = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId: actor.tenantId, ownerId: actor.id },
+          { projection: { _id: 0, id: 1, title: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      if (spaces.length === 0) return [];
+      const spaceMap = new Map(spaces.map((s) => [s.id, s.title]));
+
+      const bookings = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          { tenantId: actor.tenantId, parkingId: { $in: spaces.map((s) => s.id) } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .sort({ createdAt: -1 })
+        .toArray();
+      if (bookings.length === 0) return [];
+
+      const visitorIds = [...new Set(bookings.map((b) => b.visitorId))];
+      const visitors = await db.mongo.db
+        .collection<User>('users')
+        .find(
+          { tenantId: actor.tenantId, id: { $in: visitorIds } },
+          { projection: { _id: 0, id: 1, name: 1, phone: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const visitorMap = new Map(visitors.map((v) => [v.id, v]));
+
+      return bookings.map((b) => {
+        const visitor = visitorMap.get(b.visitorId);
+        return {
+          ...b,
+          listingTitle: spaceMap.get(b.parkingId) || 'Parking space',
+          visitorName: visitor?.name || 'Visitor',
+          visitorPhone: visitor?.phone || 'N/A',
+        };
+      });
+    }
+
     const rows = await db.query<
       BookingRow & {
         listing_title: string;
@@ -213,6 +339,21 @@ export const bookingRepository = {
     clearFlag = false
   ): Promise<Booking | null> {
     const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      const setObj: Record<string, unknown> = { status, decidedAt: now };
+      const unsetObj: Record<string, ''> = {};
+      if (decisionReason !== undefined) setObj.decisionReason = decisionReason;
+      else unsetObj.decisionReason = '';
+      if (clearFlag) setObj.flaggedForAdminReview = false;
+
+      await db.mongo.db.collection<Booking>('bookings').updateOne(
+        { tenantId, id: bookingId },
+        Object.keys(unsetObj).length > 0 ? { $set: setObj, $unset: unsetObj } : { $set: setObj },
+        { session: db.mongo.session }
+      );
+      return this.findById(db, tenantId, bookingId);
+    }
+
     if (clearFlag) {
       await db.execute(
         `UPDATE bookings
@@ -236,6 +377,17 @@ export const bookingRepository = {
     tenantId: string,
     listingId: string
   ): Promise<boolean> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const bookings = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          { tenantId, parkingId: listingId, status: 'accepted' },
+          { projection: { _id: 0, date: 1, endTime: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      return bookings.some((r) => isFutureBookingEndIST(r.date, r.endTime));
+    }
+
     const rows = await db.query<BookingRow>(
       "SELECT * FROM bookings WHERE tenant_id = ? AND parking_id = ? AND status = 'accepted'",
       [tenantId, listingId]
@@ -244,6 +396,42 @@ export const bookingRepository = {
   },
 
   async hasActiveFutureAcceptedForActor(db: DbExecutor, actor: Actor): Promise<boolean> {
+    if (db.client === 'mongodb' && db.mongo) {
+      if (actor.role === 'visitor') {
+        const bookings = await db.mongo.db
+          .collection<Booking>('bookings')
+          .find(
+            { tenantId: actor.tenantId, visitorId: actor.id, status: 'accepted' },
+            { projection: { _id: 0, date: 1, endTime: 1 }, session: db.mongo.session }
+          )
+          .toArray();
+        return bookings.some((r) => isFutureBookingEndIST(r.date, r.endTime));
+      }
+      if (actor.role === 'owner') {
+        const spaces = await db.mongo.db
+          .collection<ParkingSpace>('parking_spaces')
+          .find(
+            { tenantId: actor.tenantId, ownerId: actor.id },
+            { projection: { _id: 0, id: 1 }, session: db.mongo.session }
+          )
+          .toArray();
+        if (spaces.length === 0) return false;
+        const bookings = await db.mongo.db
+          .collection<Booking>('bookings')
+          .find(
+            {
+              tenantId: actor.tenantId,
+              parkingId: { $in: spaces.map((s) => s.id) },
+              status: 'accepted',
+            },
+            { projection: { _id: 0, date: 1, endTime: 1 }, session: db.mongo.session }
+          )
+          .toArray();
+        return bookings.some((r) => isFutureBookingEndIST(r.date, r.endTime));
+      }
+      return false;
+    }
+
     if (actor.role === 'visitor') {
       const rows = await db.query<BookingRow>(
         "SELECT * FROM bookings WHERE tenant_id = ? AND visitor_id = ? AND status = 'accepted'",
@@ -268,6 +456,29 @@ export const bookingRepository = {
     tenantId: string,
     listingId: string
   ): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const rows = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          { tenantId, parkingId: listingId, status: 'accepted' },
+          { projection: { _id: 0, id: 1, date: 1, endTime: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const ids = rows
+        .filter((r) => isFutureBookingEndIST(r.date, r.endTime))
+        .map((r) => r.id);
+      if (ids.length > 0) {
+        await db.mongo.db
+          .collection<Booking>('bookings')
+          .updateMany(
+            { tenantId, id: { $in: ids } },
+            { $set: { flaggedForAdminReview: true } },
+            { session: db.mongo.session }
+          );
+      }
+      return;
+    }
+
     const rows = await db.query<BookingRow>(
       "SELECT * FROM bookings WHERE tenant_id = ? AND parking_id = ? AND status = 'accepted'",
       [tenantId, listingId]
@@ -284,6 +495,41 @@ export const bookingRepository = {
     tenantId: string,
     userId: string
   ): Promise<void> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const spaces = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .find(
+          { tenantId, ownerId: userId },
+          { projection: { _id: 0, id: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const spaceIds = spaces.map((s) => s.id);
+      const rows = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          {
+            tenantId,
+            status: 'accepted',
+            $or: [{ visitorId: userId }, ...(spaceIds.length > 0 ? [{ parkingId: { $in: spaceIds } }] : [])],
+          },
+          { projection: { _id: 0, id: 1, date: 1, endTime: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const ids = rows
+        .filter((r) => isFutureBookingEndIST(r.date, r.endTime))
+        .map((r) => r.id);
+      if (ids.length > 0) {
+        await db.mongo.db
+          .collection<Booking>('bookings')
+          .updateMany(
+            { tenantId, id: { $in: ids } },
+            { $set: { flaggedForAdminReview: true } },
+            { session: db.mongo.session }
+          );
+      }
+      return;
+    }
+
     const rows = await db.query<BookingRow>(
       `SELECT b.* FROM bookings b
        INNER JOIN parking_spaces p ON p.id = b.parking_id
@@ -303,37 +549,70 @@ export const bookingRepository = {
     actor: Actor,
     filters: { q?: string; status?: string }
   ): Promise<Array<Booking & { listingTitle: string; visitorName: string }>> {
-    const rows = await db.query<
-      BookingRow & { listing_title: string; visitor_name: string }
-    >(
-      `SELECT b.*, p.title AS listing_title, u.name AS visitor_name
-       FROM bookings b
-       INNER JOIN parking_spaces p ON p.id = b.parking_id
-       INNER JOIN users u ON u.id = b.visitor_id
-       WHERE b.tenant_id = ?
-       ORDER BY b.created_at DESC`,
-      [actor.tenantId]
-    );
-    const q = (filters.q || '').trim().toLowerCase();
-    const statusFilter = filters.status || 'all';
+    let enriched: Array<Booking & { listingTitle: string; visitorName: string }>;
 
-    return rows
-      .map((r) => ({
+    if (db.client === 'mongodb' && db.mongo) {
+      const bookings = await db.mongo.db
+        .collection<Booking>('bookings')
+        .find({ tenantId: actor.tenantId }, { projection: { _id: 0 }, session: db.mongo.session })
+        .sort({ createdAt: -1 })
+        .toArray();
+      const [spaces, users] = await Promise.all([
+        db.mongo.db
+          .collection<ParkingSpace>('parking_spaces')
+          .find(
+            { tenantId: actor.tenantId },
+            { projection: { _id: 0, id: 1, title: 1 }, session: db.mongo.session }
+          )
+          .toArray(),
+        db.mongo.db
+          .collection<User>('users')
+          .find(
+            { tenantId: actor.tenantId },
+            { projection: { _id: 0, id: 1, name: 1 }, session: db.mongo.session }
+          )
+          .toArray(),
+      ]);
+      const spaceMap = new Map(spaces.map((s) => [s.id, s.title]));
+      const userMap = new Map(users.map((u) => [u.id, u.name]));
+      enriched = bookings.map((b) => ({
+        ...b,
+        listingTitle: spaceMap.get(b.parkingId) || 'Parking space',
+        visitorName: userMap.get(b.visitorId) || 'Visitor',
+      }));
+    } else {
+      const rows = await db.query<
+        BookingRow & { listing_title: string; visitor_name: string }
+      >(
+        `SELECT b.*, p.title AS listing_title, u.name AS visitor_name
+         FROM bookings b
+         INNER JOIN parking_spaces p ON p.id = b.parking_id
+         INNER JOIN users u ON u.id = b.visitor_id
+         WHERE b.tenant_id = ?
+         ORDER BY b.created_at DESC`,
+        [actor.tenantId]
+      );
+      enriched = rows.map((r) => ({
         ...mapBookingRow(r),
         listingTitle: r.listing_title,
         visitorName: r.visitor_name,
-      }))
-      .filter((b) => {
-        const matchText =
-          !q ||
-          b.referenceCode.toLowerCase().includes(q) ||
-          b.listingTitle.toLowerCase().includes(q) ||
-          b.vehicleNumber.toLowerCase().includes(q);
-        const matchStatus =
-          statusFilter === 'all' ||
-          (statusFilter === 'flagged' ? Boolean(b.flaggedForAdminReview) : b.status === statusFilter);
-        return matchText && matchStatus;
-      });
+      }));
+    }
+
+    const q = (filters.q || '').trim().toLowerCase();
+    const statusFilter = filters.status || 'all';
+
+    return enriched.filter((b) => {
+      const matchText =
+        !q ||
+        b.referenceCode.toLowerCase().includes(q) ||
+        b.listingTitle.toLowerCase().includes(q) ||
+        b.vehicleNumber.toLowerCase().includes(q);
+      const matchStatus =
+        statusFilter === 'all' ||
+        (statusFilter === 'flagged' ? Boolean(b.flaggedForAdminReview) : b.status === statusFilter);
+      return matchText && matchStatus;
+    });
   },
 
   async findStalePending(
@@ -341,6 +620,16 @@ export const bookingRepository = {
     tenantId: string,
     cutoffIso: string
   ): Promise<Booking[]> {
+    if (db.client === 'mongodb' && db.mongo) {
+      return db.mongo.db
+        .collection<Booking>('bookings')
+        .find(
+          { tenantId, status: 'pending', createdAt: { $lt: cutoffIso } },
+          { projection: { _id: 0 }, session: db.mongo.session }
+        )
+        .toArray();
+    }
+
     const rows = await db.query<BookingRow>(
       "SELECT * FROM bookings WHERE tenant_id = ? AND status = 'pending' AND created_at < ?",
       [tenantId, cutoffIso]

@@ -55,18 +55,18 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({
     return null;
   }
 
-  const handleDecision = (bookingId: string, decision: 'accepted' | 'rejected') => {
-    const res = decideBooking(bookingId, decision, rejectNotes[bookingId]);
+  const handleDecision = async (bookingId: string, decision: 'accepted' | 'rejected') => {
+    const res = await decideBooking(bookingId, decision, rejectNotes[bookingId]);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handlePauseToggle = (listingId: string) => {
-    const res = toggleListingAvailability(listingId);
+  const handlePauseToggle = async (listingId: string) => {
+    const res = await toggleListingAvailability(listingId);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleDelete = (listingId: string) => {
-    const res = deleteListing(listingId);
+  const handleDelete = async (listingId: string) => {
+    const res = await deleteListing(listingId);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
@@ -156,6 +156,9 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({
             pendingRequests.map((req) => {
               const space = myListings.find((s) => s.id === req.parkingId);
               const visitor = users.find((u) => u.id === req.visitorId);
+              const visitorName = req.visitorName || visitor?.name || 'Visitor';
+              const visitorPhone = req.visitorPhone || visitor?.phone || 'N/A';
+              const spaceTitle = req.listingTitle || space?.title;
               return (
                 <article
                   key={req.id}
@@ -164,18 +167,18 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({
                   <header className="flex items-start justify-between gap-3">
                     <div>
                       <h3 className="font-display text-lg font-semibold text-[#1B1C1A]">
-                        {visitor?.name || 'Visitor'}
+                        {visitorName}
                       </h3>
                       {/* FR-BOOK-08: Visitor phone & vehicle shown only to listing owner */}
                       <p className="font-mono text-xs text-[#57423A] tabular-nums">
-                        {req.vehicleNumber} · +91 {visitor?.phone || 'N/A'}
+                        {req.vehicleNumber} · +91 {visitorPhone}
                       </p>
                     </div>
                     <StatusTag status="pending" />
                   </header>
 
                   <p className="text-sm text-[#1B1C1A] tabular-nums">
-                    <strong>{space?.title}</strong> · {formatDateIST(req.date)},{' '}
+                    <strong>{spaceTitle}</strong> · {formatDateIST(req.date)},{' '}
                     {formatTime12h(req.startTime)} – {formatTime12h(req.endTime)}{' '}
                     <span className="font-mono text-[#943400]">
                       ({formatINR(req.estimatedAmountInr)})
@@ -219,6 +222,8 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({
               {resolvedRequests.slice(0, 5).map((req) => {
                 const space = myListings.find((s) => s.id === req.parkingId);
                 const visitor = users.find((u) => u.id === req.visitorId);
+                const visitorName = req.visitorName || visitor?.name || 'Visitor';
+                const spaceTitle = req.listingTitle || space?.title;
                 return (
                   <div
                     key={req.id}
@@ -226,10 +231,10 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({
                   >
                     <div className="min-w-0">
                       <p className="text-sm font-semibold text-[#1B1C1A] truncate">
-                        {visitor?.name} · {req.vehicleNumber}
+                        {visitorName} · {req.vehicleNumber}
                       </p>
                       <p className="text-xs text-[#57423A] tabular-nums">
-                        {space?.title} · {formatDateIST(req.date)} ({formatTime12h(req.startTime)}–
+                        {spaceTitle} · {formatDateIST(req.date)} ({formatTime12h(req.startTime)}–
                         {formatTime12h(req.endTime)})
                       </p>
                     </div>

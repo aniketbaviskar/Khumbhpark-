@@ -129,6 +129,8 @@ export async function createTestApp(
     dbPassword: '',
     dbName: 'kumbhpark_test',
     dbSsl: false,
+    mongodbUri: '',
+    mongodbDbName: 'kumbhpark_test',
     bookingExpiryHours: 24,
     emailProvider: 'disabled',
     emailWebhookUrl: '',

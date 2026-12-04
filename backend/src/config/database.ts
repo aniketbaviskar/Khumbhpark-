@@ -1,13 +1,24 @@
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
+import { ClientSession, Db, MongoClient } from 'mongodb';
 import { EnvConfig } from './env.ts';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DB_DIR = path.resolve(__dirname, '..', 'db');
 
 export type SqlParam = string | number | boolean | null | Uint8Array;
 
+export interface MongoContext {
+  db: Db;
+  session?: ClientSession;
+}
+
 export interface DbExecutor {
-  readonly client: 'sqlite' | 'mysql';
+  readonly client: 'sqlite' | 'mysql' | 'mongodb';
+  readonly mongo?: MongoContext;
   query<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T[]>;
   queryOne<T = Record<string, unknown>>(sql: string, params?: SqlParam[]): Promise<T | null>;
   execute(sql: string, params?: SqlParam[]): Promise<{ changes: number }>;
@@ -80,7 +91,7 @@ class SqliteDatabase implements DatabaseClient {
   }
 
   async initSchema(): Promise<void> {
-    const schemaPath = path.resolve(process.cwd(), 'backend', 'src', 'db', 'schema.sqlite.sql');
+    const schemaPath = path.join(DB_DIR, 'schema.sqlite.sql');
     const sql = fs.readFileSync(schemaPath, 'utf8');
     this.db.exec(sql);
   }
@@ -203,7 +214,7 @@ class MysqlDatabase implements DatabaseClient {
 
   async initSchema(): Promise<void> {
     const pool = await this.getPool();
-    const schemaPath = path.resolve(process.cwd(), 'backend', 'src', 'db', 'schema.mysql.sql');
+    const schemaPath = path.join(DB_DIR, 'schema.mysql.sql');
     const sql = fs.readFileSync(schemaPath, 'utf8');
     await pool.query(sql);
   }
@@ -263,7 +274,155 @@ class MysqlDatabase implements DatabaseClient {
   }
 }
 
+class MongoDatabase implements DatabaseClient {
+  public readonly client = 'mongodb' as const;
+  private readonly cfg: EnvConfig;
+  private mongoClient: MongoClient | null = null;
+  private dbInstance: Db | null = null;
+  private txQueue: Promise<unknown> = Promise.resolve();
+
+  constructor(cfg: EnvConfig) {
+    this.cfg = cfg;
+  }
+
+  get mongo(): MongoContext {
+    if (!this.dbInstance) {
+      throw new Error('MongoDB client not initialized. Call initSchema() first.');
+    }
+    return { db: this.dbInstance };
+  }
+
+  private async ensureConnected(): Promise<{ client: MongoClient; db: Db }> {
+    if (this.mongoClient && this.dbInstance) {
+      return { client: this.mongoClient, db: this.dbInstance };
+    }
+    if (!this.cfg.mongodbUri) {
+      throw new Error('MONGODB_URI is required when DB_CLIENT=mongodb.');
+    }
+    if (this.cfg.mongodbUri.includes('<db_password>')) {
+      throw new Error('Replace <db_password> in MONGODB_URI with your actual MongoDB Atlas password.');
+    }
+    const client = new MongoClient(this.cfg.mongodbUri, {
+      serverSelectionTimeoutMS: 10000,
+    });
+    await client.connect();
+    this.mongoClient = client;
+    this.dbInstance = client.db(this.cfg.mongodbDbName);
+    return { client: this.mongoClient, db: this.dbInstance };
+  }
+
+  async initSchema(): Promise<void> {
+    const { db } = await this.ensureConnected();
+    await Promise.all([
+      db.collection('users').createIndex({ tenantId: 1, email: 1 }, { unique: true }),
+      db.collection('users').createIndex({ tenantId: 1, role: 1, status: 1 }),
+      db.collection('areas').createIndex({ tenantId: 1, active: 1 }),
+      db
+        .collection('parking_spaces')
+        .createIndex({ tenantId: 1, status: 1, available: 1, suspendedByAdmin: 1 }),
+      db.collection('parking_spaces').createIndex({ tenantId: 1, ownerId: 1 }),
+      db.collection('bookings').createIndex({ referenceCode: 1 }, { unique: true }),
+      db.collection('bookings').createIndex({ tenantId: 1, idempotencyKey: 1 }, { unique: true }),
+      db
+        .collection('bookings')
+        .createIndex({ tenantId: 1, parkingId: 1, date: 1, status: 1, startTime: 1, endTime: 1 }),
+      db.collection('bookings').createIndex({ tenantId: 1, visitorId: 1 }),
+      db.collection('audit_logs').createIndex({ tenantId: 1, timestamp: -1 }),
+      db.collection('abuse_reports').createIndex({ tenantId: 1, targetType: 1, targetId: 1, status: 1 }),
+      db.collection('notifications').createIndex({ tenantId: 1, userId: 1, read: 1, createdAt: -1 }),
+      db.collection('login_attempts').createIndex({ attemptKey: 1 }, { unique: true }),
+      db.collection('password_reset_tokens').createIndex({ tokenHash: 1 }, { unique: true }),
+    ]);
+  }
+
+  async query<T = Record<string, unknown>>(): Promise<T[]> {
+    throw new Error('SQL query() is not supported on MongoDatabase.');
+  }
+
+  async queryOne<T = Record<string, unknown>>(): Promise<T | null> {
+    throw new Error('SQL queryOne() is not supported on MongoDatabase.');
+  }
+
+  async execute(): Promise<{ changes: number }> {
+    throw new Error('SQL execute() is not supported on MongoDatabase.');
+  }
+
+  forUpdateSuffix(): string {
+    return '';
+  }
+
+  async withTransaction<T>(fn: (tx: DbExecutor) => Promise<T>): Promise<T> {
+    const run = async (): Promise<T> => {
+      const { client, db } = await this.ensureConnected();
+      const session = client.startSession();
+      try {
+        let output!: T;
+        try {
+          await session.withTransaction(async () => {
+            output = await fn(this.createTxExecutor(db, session));
+          });
+          return output;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : '';
+          // Standalone MongoDB servers do not support multi-document transactions; serialized execution protects concurrency
+          if (/Transaction numbers are only allowed on a replica set|replica set/i.test(msg)) {
+            return await fn(this.createTxExecutor(db, undefined));
+          }
+          throw err;
+        }
+      } finally {
+        await session.endSession();
+      }
+    };
+
+    const next = this.txQueue.then(run, run);
+    this.txQueue = next.then(
+      () => undefined,
+      () => undefined
+    );
+    return next;
+  }
+
+  private createTxExecutor(db: Db, session?: ClientSession): DbExecutor {
+    return {
+      client: 'mongodb',
+      mongo: { db, session },
+      query: () => {
+        throw new Error('SQL query() is not supported on MongoDatabase.');
+      },
+      queryOne: () => {
+        throw new Error('SQL queryOne() is not supported on MongoDatabase.');
+      },
+      execute: () => {
+        throw new Error('SQL execute() is not supported on MongoDatabase.');
+      },
+      forUpdateSuffix: () => '',
+    };
+  }
+
+  async healthCheck(): Promise<boolean> {
+    try {
+      const { db } = await this.ensureConnected();
+      const res = await db.command({ ping: 1 });
+      return res?.ok === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  async close(): Promise<void> {
+    if (this.mongoClient) {
+      await this.mongoClient.close();
+      this.mongoClient = null;
+      this.dbInstance = null;
+    }
+  }
+}
+
 export function createDatabaseClient(cfg: EnvConfig): DatabaseClient {
+  if (cfg.dbClient === 'mongodb') {
+    return new MongoDatabase(cfg);
+  }
   if (cfg.dbClient === 'mysql') {
     return new MysqlDatabase(cfg);
   }

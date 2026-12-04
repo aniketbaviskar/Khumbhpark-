@@ -1,6 +1,7 @@
 import express, { Express } from 'express';
 import fs from 'fs';
 import path from 'path';
+import { fileURLToPath } from 'url';
 import { DatabaseClient } from './config/database.ts';
 import { EnvConfig } from './config/env.ts';
 import { createAdminController } from './controllers/adminController.ts';
@@ -107,7 +108,7 @@ export function createApp({ db, cfg }: AppDependencies): AppInstance {
 
   // Serve built frontend in production when dist/ exists
   if (cfg.nodeEnv === 'production') {
-    const distDir = path.resolve(process.cwd(), 'dist');
+    const distDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'dist');
     if (fs.existsSync(distDir)) {
       app.use(express.static(distDir, { maxAge: '1d' }));
       app.get(/^(?!\/api\/).*/, (_req, res) => {

@@ -27,7 +27,9 @@ export function createErrorHandler(cfg: EnvConfig) {
 
     const message = err instanceof Error ? err.message : 'Unknown error';
     const isDbOutage =
-      /ECONNREFUSED|PROTOCOL_CONNECTION_LOST|SQLITE_BUSY|database is locked|Unable to open/i.test(message);
+      /ECONNREFUSED|PROTOCOL_CONNECTION_LOST|SQLITE_BUSY|database is locked|Unable to open|MongoServerSelectionError|MongoNetworkError|MongoNotConnectedError|Topology is closed/i.test(
+        message
+      );
 
     logger.error('unhandled_error', {
       requestId: req.requestId,

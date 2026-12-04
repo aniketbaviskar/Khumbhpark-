@@ -31,7 +31,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     promoteUserToAdmin,
     adminOverrideBooking,
     resolveReport,
-    logAdminExport,
+    refreshAuditLogs,
   } = useKumbhPark();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('pending');
@@ -79,49 +79,42 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     return null;
   }
 
-  const handleModerate = (listingId: string, decision: 'approved' | 'rejected') => {
-    const res = moderateListing(listingId, decision, rejectReasons[listingId]);
+  const handleModerate = async (listingId: string, decision: 'approved' | 'rejected') => {
+    const res = await moderateListing(listingId, decision, rejectReasons[listingId]);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleListingSuspend = (listingId: string) => {
+  const handleListingSuspend = async (listingId: string) => {
     const reason = actionReasons[listingId] || '';
-    const res = toggleSuspendListing(listingId, reason);
+    const res = await toggleSuspendListing(listingId, reason);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleUserSuspend = (userId: string) => {
+  const handleUserSuspend = async (userId: string) => {
     const reason = actionReasons[userId] || '';
-    const res = toggleSuspendUser(userId, reason);
+    const res = await toggleSuspendUser(userId, reason);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handlePromoteAdmin = (userId: string) => {
+  const handlePromoteAdmin = async (userId: string) => {
     const reason = actionReasons[userId] || '';
-    const res = promoteUserToAdmin(userId, reason);
+    const res = await promoteUserToAdmin(userId, reason);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const handleBookingOverride = (bookingId: string) => {
+  const handleBookingOverride = async (bookingId: string) => {
     const reason = actionReasons[bookingId] || '';
-    const res = adminOverrideBooking(bookingId, reason);
+    const res = await adminOverrideBooking(bookingId, reason);
     setFeedback({ ok: res.ok, text: res.message });
   };
 
-  const exportCsv = (scope: 'listings' | 'bookings') => {
-    let csv = '';
-    if (scope === 'listings') {
-      csv = 'ID,Title,Area,VehicleType,PricePerHourINR,Capacity,Status,Available,Suspended\n';
-      listings.forEach((s) => {
-        csv += `"${s.id}","${s.title.replace(/"/g, '""')}","${s.area}","${s.vehicleType}",${s.pricePerHour},${s.capacity},"${s.status}",${s.available},${s.suspendedByAdmin}\n`;
-      });
-    } else {
-      // Privacy-scoped export: omits personal phone/email
-      csv = 'Reference,ParkingID,DateIST,Start,End,Status,EstimatedINR\n';
-      bookings.forEach((b) => {
-        csv += `"${b.referenceCode}","${b.parkingId}","${formatDateIST(b.date)}","${b.startTime}","${b.endTime}","${b.status}",${b.estimatedAmountInr}\n`;
-      });
+  const exportCsv = async (scope: 'listings' | 'bookings') => {
+    const res = await fetch(`/api/v1/admin/exports/${scope}`, { credentials: 'include' });
+    if (!res.ok) {
+      setFeedback({ ok: false, text: 'Export failed.' });
+      return;
     }
+    const csv = await res.text();
     const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -129,7 +122,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     a.download = `kumbhpark_${scope}_export.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    logAdminExport(scope);
+    await refreshAuditLogs();
     setFeedback({ ok: true, text: `Exported ${scope} CSV and recorded entry in audit log.` });
   };
 
@@ -552,7 +545,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
                       <div className="font-mono text-xs font-semibold text-[#1B1C1A]">
                         {b.referenceCode}
                       </div>
-                      <div className="text-xs text-[#57423A]">{space?.title}</div>
+                      <div className="text-xs text-[#57423A]">{(b as { listingTitle?: string }).listingTitle || space?.title}</div>
                       {b.flaggedForAdminReview && (
                         <span className="text-[11px] font-semibold text-[#BA1A1A]">
                           Flagged: account/listing suspended
@@ -639,14 +632,20 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
                     />
                     <button
                       type="button"
-                      onClick={() => resolveReport(rep.id, 'reviewed', actionReasons[rep.id] || 'Reviewed')}
+                      onClick={async () => {
+                        const res = await resolveReport(rep.id, 'reviewed', actionReasons[rep.id] || 'Reviewed');
+                        setFeedback({ ok: res.ok, text: res.message });
+                      }}
                       className="min-h-[36px] px-3.5 rounded-lg bg-[#CDE5FF] text-[#001D32] text-xs font-semibold"
                     >
                       Mark reviewed
                     </button>
                     <button
                       type="button"
-                      onClick={() => resolveReport(rep.id, 'closed', actionReasons[rep.id] || 'Closed')}
+                      onClick={async () => {
+                        const res = await resolveReport(rep.id, 'closed', actionReasons[rep.id] || 'Closed');
+                        setFeedback({ ok: res.ok, text: res.message });
+                      }}
                       className="min-h-[36px] px-3.5 rounded-lg bg-[#1D6A51] text-[#FFFFFF] text-xs font-semibold"
                     >
                       Close report

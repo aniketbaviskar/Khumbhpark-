@@ -1,0 +1,12 @@
+{
+  "name": "kumbhpark-backend",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/server.ts",
+    "server": "tsx src/server.ts",
+    "start": "tsx src/server.ts",
+    "seed": "tsx src/db/seedCli.ts",
+    "test": "tsx --test tests/unit/*.test.ts tests/integration/*.test.ts"
+  }
+}

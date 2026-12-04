@@ -5,7 +5,8 @@
 - `PORT`: Backend HTTP port (default `4000`; Vite dev proxies `/api` to backend)
 - `APP_URL`: Frontend origin for CORS (e.g. `http://localhost:3000` in dev, HTTPS origin in prod)
 - `SESSION_SECRET`: 32+ char secret for HMAC session cookies and CSRF tokens (required in prod)
-- `DB_CLIENT`: `sqlite` (local dev/tests) or `mysql` (production managed MySQL)
+- `DB_CLIENT`: `mongodb` (auto-selected when `MONGODB_URI` is set), `sqlite` (local dev/tests), or `mysql` (managed MySQL)
+- `MONGODB_URI`, `MONGODB_DB_NAME`, `SEED_DEMO_PASSWORD`: MongoDB Atlas/connection string & seed password when using MongoDB
 - `DB_PATH`: SQLite file path when `DB_CLIENT=sqlite` (default `./backend/data/kumbhpark.db`)
 - `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASSWORD`, `DB_NAME`, `DB_SSL`: MySQL connection settings when `DB_CLIENT=mysql`
 - `TENANT_ID`: Default `'nashik-kumbh-2027'`
