@@ -25,6 +25,21 @@ export function createErrorHandler(cfg: EnvConfig) {
       return;
     }
 
+    // MongoDB duplicate key (E11000) -> 409 Conflict without leaking internal collection/index names
+    if (
+      err &&
+      typeof err === 'object' &&
+      'code' in err &&
+      Number((err as { code?: unknown }).code) === 11000
+    ) {
+      res.status(409).json({
+        success: false,
+        message: 'A conflicting record already exists.',
+        code: 'CONFLICT',
+      });
+      return;
+    }
+
     const message = err instanceof Error ? err.message : 'Unknown error';
     const isDbOutage =
       /ECONNREFUSED|PROTOCOL_CONNECTION_LOST|SQLITE_BUSY|database is locked|Unable to open|MongoServerSelectionError|MongoNetworkError|MongoNotConnectedError|Topology is closed/i.test(

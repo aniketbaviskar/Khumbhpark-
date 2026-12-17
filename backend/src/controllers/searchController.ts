@@ -1,5 +1,9 @@
 import { Request, Response } from 'express';
-import { SearchService } from '../services/searchService.ts';
+import { SearchService, SearchSortOption, SearchVehicleFilter } from '../services/searchService.ts';
+import { VehicleCategory } from '../models/types.ts';
+
+const VALID_VEHICLES = new Set(['all', 'car', 'bike', 'two_wheeler', 'suv', 'tempo', 'bus']);
+const VALID_SORTS = new Set(['price', 'price_asc', 'price_desc', 'distance', 'availability', 'newest']);
 
 export function createSearchController(searchService: SearchService) {
   return {
@@ -9,15 +13,32 @@ export function createSearchController(searchService: SearchService) {
     },
 
     searchListings: async (req: Request, res: Response): Promise<void> => {
-      const vehicleParam = req.query.vehicle;
-      const vehicle =
-        vehicleParam === 'car' || vehicleParam === 'bike' ? vehicleParam : 'all';
-      const sort = req.query.sort === 'newest' ? 'newest' : 'price';
+      const vehicleParam = typeof req.query.vehicle === 'string' ? req.query.vehicle : 'all';
+      const vehicle: SearchVehicleFilter = VALID_VEHICLES.has(vehicleParam)
+        ? (vehicleParam as SearchVehicleFilter)
+        : 'all';
+
+      const sortParam = typeof req.query.sort === 'string' ? req.query.sort : 'price';
+      const sort: SearchSortOption = VALID_SORTS.has(sortParam)
+        ? (sortParam as SearchSortOption)
+        : 'price';
+
+      const facilitiesRaw =
+        typeof req.query.facilities === 'string' ? req.query.facilities : '';
+      const facilities = facilitiesRaw
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
 
       const result = await searchService.searchPublicListings(req.tenantId, {
         area: typeof req.query.area === 'string' ? req.query.area : undefined,
+        destination:
+          typeof req.query.destination === 'string' ? req.query.destination : undefined,
         vehicle,
+        minPrice: typeof req.query.minPrice === 'string' ? req.query.minPrice : undefined,
         maxPrice: typeof req.query.maxPrice === 'string' ? req.query.maxPrice : undefined,
+        facilities,
+        verifiedOnly: req.query.verifiedOnly === 'true',
         sort,
         date: typeof req.query.date === 'string' ? req.query.date : undefined,
         startTime: typeof req.query.startTime === 'string' ? req.query.startTime : undefined,
@@ -39,12 +60,19 @@ export function createSearchController(searchService: SearchService) {
     },
 
     checkAvailability: async (req: Request, res: Response): Promise<void> => {
+      const vcParam = typeof req.query.vehicleCategory === 'string' ? req.query.vehicleCategory : 'car';
+      const vehicleCategory: VehicleCategory =
+        vcParam === 'two_wheeler' || vcParam === 'suv' || vcParam === 'tempo' || vcParam === 'bus'
+          ? vcParam
+          : 'car';
+
       const availability = await searchService.checkSlotAvailability(
         req.tenantId,
         String(req.params.id),
         typeof req.query.date === 'string' ? req.query.date : undefined,
         typeof req.query.startTime === 'string' ? req.query.startTime : undefined,
-        typeof req.query.endTime === 'string' ? req.query.endTime : undefined
+        typeof req.query.endTime === 'string' ? req.query.endTime : undefined,
+        vehicleCategory
       );
       res.status(200).json({ success: true, data: availability });
     },

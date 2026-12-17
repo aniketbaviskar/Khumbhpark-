@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express';
 import crypto from 'crypto';
-import { env } from '../config/env.ts';
+import { DEFAULT_TENANT_ID } from '../constants/index.ts';
 import { logger } from '../config/logger.ts';
 import { Actor } from '../models/types.ts';
 
@@ -19,7 +19,7 @@ export function requestContext(req: Request, res: Response, next: NextFunction):
   const startedAt = Date.now();
   const incomingId = req.header('x-request-id');
   const requestId = incomingId && incomingId.length <= 64 ? incomingId : crypto.randomUUID();
-  const tenantId = env.tenantId;
+  const tenantId = process.env.TENANT_ID || DEFAULT_TENANT_ID;
 
   req.requestId = requestId;
   req.tenantId = tenantId;

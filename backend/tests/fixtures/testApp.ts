@@ -118,6 +118,7 @@ export async function createTestApp(
     nodeEnv: 'test',
     port: 0,
     appUrl: 'http://localhost:3000',
+    corsOrigins: [],
     tenantId: DEFAULT_TENANT_ID,
     sessionSecret: 'test-session-secret-with-at-least-32-characters',
     sessionIdleTimeoutMs: 30 * 60 * 1000,
@@ -135,6 +136,13 @@ export async function createTestApp(
     emailProvider: 'disabled',
     emailWebhookUrl: '',
     emailApiKey: '',
+    cloudinaryCloudName: '',
+    cloudinaryApiKey: '',
+    cloudinaryApiSecret: '',
+    cloudinaryFolderMode: 'full_public_id',
+    razorpayKeyId: '',
+    razorpayKeySecret: '',
+    razorpayWebhookSecret: '',
     ...overrides,
   };
 

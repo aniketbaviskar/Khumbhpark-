@@ -159,6 +159,7 @@ export class AuthService {
 
     await userRepository.saveLoginAttempt(this.db, emailKey, [], undefined);
     await userRepository.saveLoginAttempt(this.db, ipKey, [], undefined);
+    await userRepository.recordLastLogin(this.db, user.tenantId, user.id);
 
     await this.auditService.record(this.db, {
       id: user.id,
@@ -197,6 +198,17 @@ export class AuthService {
     });
   }
 
+  async logoutAll(actor: Actor): Promise<void> {
+    if (actor.role === 'guest') return;
+    await userRepository.incrementSessionVersion(this.db, actor.tenantId, actor.id);
+    await this.auditService.record(this.db, actor, {
+      action: 'auth.logout_all',
+      targetType: 'user',
+      targetId: actor.id,
+      targetLabel: actor.name,
+    });
+  }
+
   async getMe(actor: Actor): Promise<UserDTO | null> {
     if (actor.role === 'guest') return null;
     const user = await userRepository.findById(this.db, actor.tenantId, actor.id);
@@ -206,7 +218,7 @@ export class AuthService {
 
   async updateProfile(
     actor: Actor,
-    input: { name: string; phone: string; defaultVehicleNumber?: string }
+    input: { name: string; phone: string; defaultVehicleNumber?: string; preferredLanguage?: 'en' | 'mr' | 'hi' }
   ): Promise<UserDTO> {
     const updated = await userRepository.updateProfile(this.db, actor, input);
     if (!updated) {
@@ -290,6 +302,7 @@ export class AuthService {
         record.userId,
         hashPassword(newPassword)
       );
+      await userRepository.incrementSessionVersion(tx, actor.tenantId, record.userId);
       await userRepository.markResetTokenUsed(tx, tokenHash);
       await this.auditService.record(tx, {
         ...actor,

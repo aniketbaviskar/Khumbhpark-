@@ -12,9 +12,14 @@ export async function expireStalePendingBookings(
   auditService: AuditService,
   notificationService: NotificationService
 ): Promise<number> {
+  const holdExpired = await bookingRepository.expireStaleHolds(
+    db,
+    tenantId,
+    new Date().toISOString()
+  );
   const cutoffIso = new Date(Date.now() - expiryHours * 3600 * 1000).toISOString();
   const stale = await bookingRepository.findStalePending(db, tenantId, cutoffIso);
-  if (stale.length === 0) return 0;
+  if (stale.length === 0) return holdExpired;
 
   const systemActor: Actor = {
     id: 'system-expiry-job',

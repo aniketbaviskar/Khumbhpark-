@@ -140,6 +140,7 @@ describe('Unit: MongoDB Database Adapter Guard', () => {
       nodeEnv: 'test',
       port: 0,
       appUrl: 'http://localhost:3000',
+      corsOrigins: ['http://localhost:3000'],
       tenantId: 'nashik-kumbh-2027',
       sessionSecret: 'test-session-secret-with-at-least-32-characters',
       sessionIdleTimeoutMs: 1800000,

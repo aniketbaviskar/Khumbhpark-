@@ -2,11 +2,21 @@
   "name": "kumbhpark-backend",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "server": "tsx src/server.ts",
-    "start": "tsx src/server.ts",
+    "start": "node ./node_modules/tsx/dist/cli.mjs src/server.ts",
     "seed": "tsx src/db/seedCli.ts",
     "test": "tsx --test tests/unit/*.test.ts tests/integration/*.test.ts"
+  },
+  "dependencies": {
+    "dotenv": "^17.2.3",
+    "express": "^4.21.2",
+    "mongodb": "^7.10.0",
+    "mysql2": "^3.26.1",
+    "tsx": "^4.21.0"
   }
 }

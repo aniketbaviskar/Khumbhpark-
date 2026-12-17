@@ -1,0 +1,44 @@
+services:
+  - type: web
+    name: khumbhpark-backend
+    runtime: node
+    rootDir: backend
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: APP_URL
+        value: https://khumbhpark.vercel.app
+      - key: CORS_ORIGINS
+        value: https://khumbhpark.vercel.app
+      - key: TENANT_ID
+        value: nashik-kumbh-2027
+      - key: SESSION_IDLE_TIMEOUT_MS
+        value: "1800000"
+      - key: BOOKING_EXPIRY_HOURS
+        value: "24"
+      - key: DB_CLIENT
+        value: mongodb
+      - key: MONGODB_DB_NAME
+        value: kumbhpark
+      - key: EMAIL_PROVIDER
+        value: console
+      - key: SESSION_SECRET
+        sync: false
+      - key: MONGODB_URI
+        sync: false
+      - key: RAZORPAY_KEY_ID
+        sync: false
+      - key: RAZORPAY_KEY_SECRET
+        sync: false
+      - key: RAZORPAY_WEBHOOK_SECRET
+        sync: false
+      - key: CLOUDINARY_CLOUD_NAME
+        sync: false
+      - key: CLOUDINARY_API_KEY
+        sync: false
+      - key: CLOUDINARY_API_SECRET
+        sync: false

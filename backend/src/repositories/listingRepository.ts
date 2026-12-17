@@ -1,6 +1,9 @@
 import { DbExecutor } from '../config/database.ts';
 import {
   Actor,
+  ListingAvailabilitySchedule,
+  ListingFacilities,
+  ListingPricingConfig,
   ListingStatus,
   ManagedArea,
   ParkingPhoto,
@@ -8,6 +11,8 @@ import {
   PublicParkingProjection,
   User,
   VehicleType,
+  VerificationType,
+  WorkflowStage,
 } from '../models/types.ts';
 import { formatHostPublicName } from '../utils/time.ts';
 
@@ -29,9 +34,37 @@ interface ListingRow {
   approx_lat: number | null;
   approx_lng: number | null;
   photos_json: string | null;
+  workflow_stage?: WorkflowStage | null;
+  verification_tier?: VerificationType | null;
+  owner_name?: string | null;
+  contact_phone?: string | null;
+  state?: string | null;
+  district?: string | null;
+  city?: string | null;
+  full_address?: string | null;
+  pin_code?: string | null;
+  property_type?: ParkingSpace['propertyType'] | null;
+  car_capacity?: number | null;
+  bike_capacity?: number | null;
+  suv_capacity?: number | null;
+  other_categories_json?: string | null;
+  min_hours?: number | null;
+  max_hours?: number | null;
+  pricing_json?: string | null;
+  facilities_json?: string | null;
+  availability_json?: string | null;
+  host_user_name?: string | null;
   created_at: string;
   updated_at: string;
-  owner_name?: string;
+}
+
+function parseJsonField<T>(json: string | null | undefined): T | undefined {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as T;
+  } catch {
+    return undefined;
+  }
 }
 
 function parsePhotos(json: string | null): ParkingPhoto[] | undefined {
@@ -65,12 +98,32 @@ function mapListingRow(row: ListingRow): ParkingSpace {
         ? { lat: Number(row.approx_lat), lng: Number(row.approx_lng) }
         : undefined,
     photos: parsePhotos(row.photos_json),
+    workflowStage: row.workflow_stage ?? undefined,
+    verificationTier: row.verification_tier ?? undefined,
+    ownerName: row.owner_name ?? undefined,
+    contactPhone: row.contact_phone ?? undefined,
+    state: row.state ?? undefined,
+    district: row.district ?? undefined,
+    city: row.city ?? undefined,
+    fullAddress: row.full_address ?? undefined,
+    pinCode: row.pin_code ?? undefined,
+    propertyType: row.property_type ?? undefined,
+    carCapacity: row.car_capacity ?? undefined,
+    bikeCapacity: row.bike_capacity ?? undefined,
+    suvCapacity: row.suv_capacity ?? undefined,
+    otherCategories: parseJsonField<string[]>(row.other_categories_json),
+    minHours: row.min_hours ?? undefined,
+    maxHours: row.max_hours ?? undefined,
+    pricingConfig: parseJsonField<ListingPricingConfig>(row.pricing_json),
+    facilities: parseJsonField<ListingFacilities>(row.facilities_json),
+    availabilitySchedule: parseJsonField<ListingAvailabilitySchedule>(row.availability_json),
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
 function mapPublicRow(row: ListingRow): PublicParkingProjection {
+  const schedule = parseJsonField<ListingAvailabilitySchedule>(row.availability_json);
   return {
     id: row.id,
     title: row.title,
@@ -80,12 +133,25 @@ function mapPublicRow(row: ListingRow): PublicParkingProjection {
     vehicleType: row.vehicle_type,
     pricePerHour: Number(row.price_per_hour),
     capacity: Number(row.capacity),
-    hostDisplayName: formatHostPublicName(row.owner_name || 'Local Host'),
+    hostDisplayName: formatHostPublicName(row.host_user_name || row.owner_name || 'Local Host'),
     approxCoords:
       row.approx_lat !== null && row.approx_lng !== null
         ? { lat: Number(row.approx_lat), lng: Number(row.approx_lng) }
         : undefined,
     photos: parsePhotos(row.photos_json),
+    verificationTier: row.verification_tier ?? 'private_verified',
+    facilities: parseJsonField<ListingFacilities>(row.facilities_json),
+    operatingHours:
+      schedule?.openTime && schedule?.closeTime
+        ? { openTime: schedule.openTime, closeTime: schedule.closeTime }
+        : undefined,
+    minHours: row.min_hours ?? 1,
+    maxHours: row.max_hours ?? 24,
+    pricingConfig: parseJsonField<ListingPricingConfig>(row.pricing_json),
+    carCapacity: row.car_capacity ?? undefined,
+    bikeCapacity: row.bike_capacity ?? undefined,
+    suvCapacity: row.suv_capacity ?? undefined,
+    otherCategories: parseJsonField<string[]>(row.other_categories_json),
     createdAt: row.created_at,
   };
 }
@@ -103,6 +169,22 @@ function projectMongoListing(space: ParkingSpace, ownerName: string): PublicPark
     hostDisplayName: formatHostPublicName(ownerName),
     approxCoords: space.approxCoords,
     photos: space.photos,
+    verificationTier: space.verificationTier ?? 'private_verified',
+    facilities: space.facilities,
+    operatingHours:
+      space.availabilitySchedule?.openTime && space.availabilitySchedule?.closeTime
+        ? {
+            openTime: space.availabilitySchedule.openTime,
+            closeTime: space.availabilitySchedule.closeTime,
+          }
+        : undefined,
+    minHours: space.minHours ?? 1,
+    maxHours: space.maxHours ?? 24,
+    pricingConfig: space.pricingConfig,
+    carCapacity: space.carCapacity,
+    bikeCapacity: space.bikeCapacity,
+    suvCapacity: space.suvCapacity,
+    otherCategories: space.otherCategories,
     createdAt: space.createdAt,
   };
 }
@@ -138,7 +220,7 @@ export const listingRepository = {
         .collection<ParkingSpace>('parking_spaces')
         .find(
           { tenantId, status: 'approved', available: true, suspendedByAdmin: false },
-          { projection: { _id: 0 }, session: db.mongo.session }
+          { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
         )
         .toArray();
       if (spaces.length === 0) return [];
@@ -157,7 +239,7 @@ export const listingRepository = {
     }
 
     const rows = await db.query<ListingRow>(
-      `SELECT p.*, u.name AS owner_name
+      `SELECT p.*, u.name AS host_user_name
        FROM parking_spaces p
        INNER JOIN users u ON u.id = p.owner_id
        WHERE p.tenant_id = ?
@@ -180,7 +262,7 @@ export const listingRepository = {
         .collection<ParkingSpace>('parking_spaces')
         .findOne(
           { tenantId, id, status: 'approved', available: true, suspendedByAdmin: false },
-          { projection: { _id: 0 }, session: db.mongo.session }
+          { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
         );
       if (!space) return null;
       const owner = await db.mongo.db
@@ -194,7 +276,7 @@ export const listingRepository = {
     }
 
     const row = await db.queryOne<ListingRow>(
-      `SELECT p.*, u.name AS owner_name
+      `SELECT p.*, u.name AS host_user_name
        FROM parking_spaces p
        INNER JOIN users u ON u.id = p.owner_id
        WHERE p.tenant_id = ?
@@ -215,9 +297,22 @@ export const listingRepository = {
     forUpdate = false
   ): Promise<ParkingSpace | null> {
     if (db.client === 'mongodb' && db.mongo) {
-      return db.mongo.db
-        .collection<ParkingSpace>('parking_spaces')
-        .findOne({ tenantId, id }, { projection: { _id: 0 }, session: db.mongo.session });
+      const collection = db.mongo.db.collection<ParkingSpace & { _txLock?: number }>('parking_spaces');
+      if (forUpdate && db.mongo.session) {
+        return collection.findOneAndUpdate(
+          { tenantId, id },
+          { $inc: { _txLock: 1 } },
+          {
+            session: db.mongo.session,
+            returnDocument: 'after',
+            projection: { _id: 0, _txLock: 0 },
+          }
+        );
+      }
+      return collection.findOne(
+        { tenantId, id },
+        { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
+      );
     }
 
     const suffix = forUpdate ? db.forUpdateSuffix() : '';
@@ -234,7 +329,7 @@ export const listingRepository = {
         .collection<ParkingSpace>('parking_spaces')
         .find(
           { tenantId: actor.tenantId, ownerId: actor.id, status: { $ne: 'removed' } },
-          { projection: { _id: 0 }, session: db.mongo.session }
+          { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
         )
         .sort({ createdAt: -1 })
         .toArray();
@@ -264,7 +359,7 @@ export const listingRepository = {
             ownerId: actor.id,
             status: { $ne: 'removed' },
           },
-          { projection: { _id: 0 }, session: db.mongo.session }
+          { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
         );
     }
 
@@ -294,8 +389,12 @@ export const listingRepository = {
         id, tenant_id, owner_id, title, area, landmark_note, description,
         vehicle_type, price_per_hour, capacity, status, available,
         suspended_by_admin, rejection_reason, approx_lat, approx_lng,
-        photos_json, created_at, updated_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        photos_json, workflow_stage, verification_tier, owner_name, contact_phone,
+        state, district, city, full_address, pin_code, property_type,
+        car_capacity, bike_capacity, suv_capacity, other_categories_json,
+        min_hours, max_hours, pricing_json, facilities_json, availability_json,
+        created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         space.id,
         actor.tenantId,
@@ -314,6 +413,25 @@ export const listingRepository = {
         space.approxCoords?.lat ?? null,
         space.approxCoords?.lng ?? null,
         space.photos ? JSON.stringify(space.photos) : null,
+        space.workflowStage ?? 'pending_verification',
+        space.verificationTier ?? 'pending',
+        space.ownerName ?? null,
+        space.contactPhone ?? null,
+        space.state ?? 'Maharashtra',
+        space.district ?? 'Nashik',
+        space.city ?? 'Nashik',
+        space.fullAddress ?? null,
+        space.pinCode ?? null,
+        space.propertyType ?? 'residential',
+        space.carCapacity ?? 0,
+        space.bikeCapacity ?? 0,
+        space.suvCapacity ?? 0,
+        space.otherCategories ? JSON.stringify(space.otherCategories) : null,
+        space.minHours ?? 1,
+        space.maxHours ?? 24,
+        space.pricingConfig ? JSON.stringify(space.pricingConfig) : null,
+        space.facilities ? JSON.stringify(space.facilities) : null,
+        space.availabilitySchedule ? JSON.stringify(space.availabilitySchedule) : null,
         space.createdAt,
         space.updatedAt,
       ]
@@ -360,7 +478,12 @@ export const listingRepository = {
        SET title = ?, area = ?, landmark_note = ?, description = ?,
            vehicle_type = ?, price_per_hour = ?, capacity = ?, status = ?,
            rejection_reason = ?, approx_lat = ?, approx_lng = ?,
-           photos_json = ?, updated_at = ?
+           photos_json = ?, workflow_stage = ?, owner_name = ?, contact_phone = ?,
+           state = ?, district = ?, city = ?, full_address = ?, pin_code = ?,
+           property_type = ?, car_capacity = ?, bike_capacity = ?, suv_capacity = ?,
+           other_categories_json = ?, min_hours = ?, max_hours = ?,
+           pricing_json = ?, facilities_json = ?, availability_json = ?,
+           updated_at = ?
        WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
       [
         space.title,
@@ -375,6 +498,24 @@ export const listingRepository = {
         space.approxCoords?.lat ?? null,
         space.approxCoords?.lng ?? null,
         space.photos ? JSON.stringify(space.photos) : null,
+        space.workflowStage ?? 'pending_verification',
+        space.ownerName ?? null,
+        space.contactPhone ?? null,
+        space.state ?? 'Maharashtra',
+        space.district ?? 'Nashik',
+        space.city ?? 'Nashik',
+        space.fullAddress ?? null,
+        space.pinCode ?? null,
+        space.propertyType ?? 'residential',
+        space.carCapacity ?? 0,
+        space.bikeCapacity ?? 0,
+        space.suvCapacity ?? 0,
+        space.otherCategories ? JSON.stringify(space.otherCategories) : null,
+        space.minHours ?? 1,
+        space.maxHours ?? 24,
+        space.pricingConfig ? JSON.stringify(space.pricingConfig) : null,
+        space.facilities ? JSON.stringify(space.facilities) : null,
+        space.availabilitySchedule ? JSON.stringify(space.availabilitySchedule) : null,
         space.updatedAt,
         actor.tenantId,
         space.id,
@@ -383,6 +524,38 @@ export const listingRepository = {
     );
     if (res.changes === 0) return null;
     return this.findById(db, actor.tenantId, space.id);
+  },
+
+  async updateScheduleOwned(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string,
+    schedule: ListingAvailabilitySchedule,
+    capacity?: number
+  ): Promise<ParkingSpace | null> {
+    const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      const setObj: Record<string, unknown> = { availabilitySchedule: schedule, updatedAt: now };
+      if (capacity !== undefined) setObj.capacity = capacity;
+      const res = await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne(
+          { tenantId: actor.tenantId, id: listingId, ownerId: actor.id },
+          { $set: setObj },
+          { session: db.mongo.session }
+        );
+      if (res.matchedCount === 0) return null;
+      return this.findById(db, actor.tenantId, listingId);
+    }
+
+    const res = await db.execute(
+      `UPDATE parking_spaces
+       SET availability_json = ?, capacity = COALESCE(?, capacity), updated_at = ?
+       WHERE tenant_id = ? AND id = ? AND owner_id = ?`,
+      [JSON.stringify(schedule), capacity ?? null, now, actor.tenantId, listingId, actor.id]
+    );
+    if (res.changes === 0) return null;
+    return this.findById(db, actor.tenantId, listingId);
   },
 
   async setAvailabilityOwned(
@@ -465,7 +638,7 @@ export const listingRepository = {
         .collection<ParkingSpace>('parking_spaces')
         .find(
           { tenantId: actor.tenantId, status: { $ne: 'removed' } },
-          { projection: { _id: 0 }, session: db.mongo.session }
+          { projection: { _id: 0, _txLock: 0 }, session: db.mongo.session }
         )
         .sort({ createdAt: -1 })
         .toArray();
@@ -549,6 +722,33 @@ export const listingRepository = {
        SET suspended_by_admin = ?, updated_at = ?
        WHERE tenant_id = ? AND id = ?`,
       [suspended ? 1 : 0, now, actor.tenantId, listingId]
+    );
+    return this.findById(db, actor.tenantId, listingId);
+  },
+
+  async setCapacityByAdmin(
+    db: DbExecutor,
+    actor: Actor,
+    listingId: string,
+    capacity: number
+  ): Promise<ParkingSpace | null> {
+    const now = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<ParkingSpace>('parking_spaces')
+        .updateOne(
+          { tenantId: actor.tenantId, id: listingId },
+          { $set: { capacity, updatedAt: now } },
+          { session: db.mongo.session }
+        );
+      return this.findById(db, actor.tenantId, listingId);
+    }
+
+    await db.execute(
+      `UPDATE parking_spaces
+       SET capacity = ?, updated_at = ?
+       WHERE tenant_id = ? AND id = ?`,
+      [capacity, now, actor.tenantId, listingId]
     );
     return this.findById(db, actor.tenantId, listingId);
   },

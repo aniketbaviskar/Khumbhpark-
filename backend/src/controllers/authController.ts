@@ -24,7 +24,12 @@ export function createAuthController(authService: AuthService, cfg: EnvConfig) {
     register: async (req: Request, res: Response): Promise<void> => {
       const input = validateRegisterInput((req.body || {}) as Record<string, unknown>);
       const user = await authService.register(req.actor, input);
-      issueSessionCookie(res, cfg, { id: user.id, role: user.role, tenantId: user.tenantId });
+      issueSessionCookie(res, cfg, {
+        id: user.id,
+        role: user.role,
+        tenantId: user.tenantId,
+        sessionVersion: user.sessionVersion ?? 1,
+      });
       res.status(201).json({
         success: true,
         message: 'Account created successfully.',
@@ -35,7 +40,12 @@ export function createAuthController(authService: AuthService, cfg: EnvConfig) {
     login: async (req: Request, res: Response): Promise<void> => {
       const input = validateLoginInput((req.body || {}) as Record<string, unknown>);
       const user = await authService.login(req.actor, req.clientIp, input);
-      issueSessionCookie(res, cfg, { id: user.id, role: user.role, tenantId: user.tenantId });
+      issueSessionCookie(res, cfg, {
+        id: user.id,
+        role: user.role,
+        tenantId: user.tenantId,
+        sessionVersion: user.sessionVersion ?? 1,
+      });
       res.status(200).json({
         success: true,
         message: 'Signed in.',
@@ -49,7 +59,12 @@ export function createAuthController(authService: AuthService, cfg: EnvConfig) {
         throw AppError.validation('Role must be visitor, owner, or admin.');
       }
       const user = await authService.demoLogin(req.actor, role);
-      issueSessionCookie(res, cfg, { id: user.id, role: user.role, tenantId: user.tenantId });
+      issueSessionCookie(res, cfg, {
+        id: user.id,
+        role: user.role,
+        tenantId: user.tenantId,
+        sessionVersion: user.sessionVersion ?? 1,
+      });
       res.status(200).json({
         success: true,
         message: `Signed in as demo ${role}.`,
@@ -61,6 +76,12 @@ export function createAuthController(authService: AuthService, cfg: EnvConfig) {
       await authService.logout(req.actor);
       clearCookie(res, SESSION_COOKIE_NAME, cfg.nodeEnv === 'production');
       res.status(200).json({ success: true, message: 'Signed out.' });
+    },
+
+    logoutAll: async (req: Request, res: Response): Promise<void> => {
+      await authService.logoutAll(req.actor);
+      clearCookie(res, SESSION_COOKIE_NAME, cfg.nodeEnv === 'production');
+      res.status(200).json({ success: true, message: 'Signed out from all sessions.' });
     },
 
     me: async (req: Request, res: Response): Promise<void> => {

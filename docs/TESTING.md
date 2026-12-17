@@ -16,4 +16,6 @@ Derived from PRD Section 12 (`NFR-05`, `NFR-13`, `NFR-21`) and Architecture PDF 
    - Fire 50 parallel booking requests against a listing with capacity `N` for an overlapping window; verify exact `N` bookings persist, zero excess over capacity, and remaining requests receive `409 Conflict`.
 
 ## Commands
-- `npm test` — Runs unit, integration, authz matrix, and booking concurrency tests via Node's native test runner (`tsx --test`).
+- `npm run lint` — TypeScript typecheck across frontend and backend (`tsc --noEmit`).
+- `npm run build` — Production Vite bundle build (`dist/`).
+- `npm test` — Runs all unit, integration, authz matrix, concurrency, media, MongoDB readiness, and marketplace tests (`tsx --test`).

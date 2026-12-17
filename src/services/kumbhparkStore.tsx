@@ -5,22 +5,32 @@ import {
   AuditLogEntry,
   Booking,
   InAppNotification,
+  ListingAvailabilitySchedule,
   ManagedArea,
-  ParkingPhoto,
+  OwnerPayout,
+  ParkingDocument,
+  ParkingReview,
   ParkingSpace,
+  PaymentRecord,
+  PlatformSettings,
+  PreferredLanguage,
   PublicParkingProjection,
+  SupportMessage,
   User,
   UserRole,
-  VehicleType,
+  VehicleCategory,
 } from '../types';
-import { kumbhparkApi, SafeUser } from './apiClient';
+import { kumbhparkApi, ListingPayload, SafeUser } from './apiClient';
 import { toMinutes } from '../utils/formatters';
 
 interface SearchFilters {
   area?: string;
-  vehicle?: 'all' | 'car' | 'bike';
+  vehicle?: string;
+  minPrice?: string;
   maxPrice?: string;
-  sort?: 'price' | 'newest';
+  facilities?: string[];
+  verifiedOnly?: boolean;
+  sort?: string;
   date?: string;
   startTime?: string;
   endTime?: string;
@@ -51,11 +61,14 @@ interface KumbhParkContextValue {
   login: (email: string, password: string) => Promise<ActionResult<SafeUser>>;
   quickSwitchDemoUser: (role: UserRole) => Promise<SafeUser | null>;
   logout: () => Promise<void>;
+  logoutAll: () => Promise<ActionResult>;
   requestPasswordReset: (email: string) => Promise<ActionResult>;
+  confirmPasswordReset: (token: string, newPassword: string) => Promise<ActionResult>;
   updateProfile: (input: {
     name: string;
     phone: string;
     defaultVehicleNumber?: string;
+    preferredLanguage?: PreferredLanguage;
   }) => Promise<ActionResult<SafeUser>>;
   requestAccountDeletion: () => Promise<ActionResult>;
 
@@ -97,39 +110,30 @@ interface KumbhParkContextValue {
     endTime: string;
     vehicleNumber: string;
     idempotencyKey: string;
+    vehicleCategory?: VehicleCategory;
   }) => Promise<ActionResult<Booking>>;
   cancelBooking: (bookingId: string) => Promise<ActionResult<Booking>>;
+  extendBooking: (bookingId: string, newEndTime: string) => Promise<ActionResult<Booking>>;
+  payBooking: (bookingId: string) => Promise<ActionResult<PaymentRecord>>;
+  createBookingReview: (
+    bookingId: string,
+    rating: number,
+    comment: string
+  ) => Promise<ActionResult<ParkingReview>>;
   decideBooking: (
     bookingId: string,
     decision: 'accepted' | 'rejected',
     reason?: string
   ) => Promise<ActionResult<Booking>>;
+  checkInBooking: (bookingId: string, qrToken?: string) => Promise<ActionResult<Booking>>;
+  checkOutBooking: (bookingId: string) => Promise<ActionResult<Booking>>;
 
   // Owner Listing Management
-  createListing: (input: {
-    title: string;
-    area: string;
-    landmarkNote: string;
-    description: string;
-    vehicleType: VehicleType;
-    pricePerHour: number;
-    capacity: number;
-    approxCoords?: { lat: number; lng: number };
-    photos?: ParkingPhoto[];
-  }) => Promise<ActionResult<ParkingSpace>>;
-  updateListing: (
+  createListing: (input: ListingPayload) => Promise<ActionResult<ParkingSpace>>;
+  updateListing: (listingId: string, input: ListingPayload) => Promise<ActionResult<ParkingSpace>>;
+  updateListingSchedule: (
     listingId: string,
-    input: {
-      title: string;
-      area: string;
-      landmarkNote: string;
-      description: string;
-      vehicleType: VehicleType;
-      pricePerHour: number;
-      capacity: number;
-      approxCoords?: { lat: number; lng: number };
-      photos?: ParkingPhoto[];
-    }
+    input: { availabilitySchedule: ListingAvailabilitySchedule; capacity?: number }
   ) => Promise<ActionResult<ParkingSpace>>;
   toggleListingAvailability: (listingId: string) => Promise<ActionResult<ParkingSpace>>;
   deleteListing: (listingId: string) => Promise<ActionResult>;
@@ -141,6 +145,11 @@ interface KumbhParkContextValue {
     reason?: string
   ) => Promise<ActionResult<ParkingSpace>>;
   toggleSuspendListing: (listingId: string, reason: string) => Promise<ActionResult<ParkingSpace>>;
+  updateListingCapacity: (
+    listingId: string,
+    capacity: number,
+    reason: string
+  ) => Promise<ActionResult<ParkingSpace>>;
   toggleSuspendUser: (userId: string, reason: string) => Promise<ActionResult<SafeUser>>;
   promoteUserToAdmin: (userId: string, reason: string) => Promise<ActionResult<SafeUser>>;
   adminOverrideBooking: (bookingId: string, reason: string) => Promise<ActionResult<Booking>>;
@@ -157,7 +166,14 @@ interface KumbhParkContextValue {
     targetId: string,
     reason: string
   ) => Promise<ActionResult<AbuseReport>>;
+  submitSupportMessage: (input: {
+    name: string;
+    email: string;
+    topic: SupportMessage['topic'];
+    message: string;
+  }) => Promise<ActionResult<SupportMessage>>;
   markNotificationsRead: () => Promise<void>;
+  refreshData: () => Promise<void>;
 }
 
 const KumbhParkContext = createContext<KumbhParkContextValue | null>(null);
@@ -340,9 +356,26 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     await refreshRoleData(null);
   };
 
+  const logoutAll: KumbhParkContextValue['logoutAll'] = async () => {
+    const { status, body } = await kumbhparkApi.logoutAll();
+    if (body.success) {
+      setCurrentUser(null);
+      await refreshRoleData(null);
+    }
+    return toActionResult(status, { success: body.success, message: body.message }, 'Signed out from all devices.');
+  };
+
   const requestPasswordReset: KumbhParkContextValue['requestPasswordReset'] = async (email) => {
     const { status, body } = await kumbhparkApi.requestPasswordReset(email);
     return toActionResult(status, { success: body.success, message: body.message }, 'Password reset requested.');
+  };
+
+  const confirmPasswordReset: KumbhParkContextValue['confirmPasswordReset'] = async (
+    token,
+    newPassword
+  ) => {
+    const { status, body } = await kumbhparkApi.confirmPasswordReset(token, newPassword);
+    return toActionResult(status, { success: body.success, message: body.message }, 'Password reset failed.');
   };
 
   const updateProfile: KumbhParkContextValue['updateProfile'] = async (input) => {
@@ -448,7 +481,12 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       const params = new URLSearchParams();
       if (filters.area) params.set('area', filters.area);
       if (filters.vehicle) params.set('vehicle', filters.vehicle);
+      if (filters.minPrice) params.set('minPrice', filters.minPrice);
       if (filters.maxPrice) params.set('maxPrice', filters.maxPrice);
+      if (filters.facilities && filters.facilities.length > 0) {
+        params.set('facilities', filters.facilities.join(','));
+      }
+      if (filters.verifiedOnly) params.set('verifiedOnly', 'true');
       if (filters.sort) params.set('sort', filters.sort);
       if (filters.date) params.set('date', filters.date);
       if (filters.startTime) params.set('startTime', filters.startTime);
@@ -491,6 +529,70 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return toActionResult(status, { success: false, message: body.message }, 'Cancel failed.');
   };
 
+  const extendBooking: KumbhParkContextValue['extendBooking'] = async (bookingId, newEndTime) => {
+    const { status, body } = await kumbhparkApi.extendBooking(bookingId, newEndTime);
+    if (body.success && body.data?.booking) {
+      await refreshRoleData(currentUser);
+      return { ok: true, status, message: body.message || 'Booking extended.', data: body.data.booking };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Extension failed.');
+  };
+
+  const payBooking: KumbhParkContextValue['payBooking'] = async (bookingId) => {
+    const orderRes = await kumbhparkApi.createPaymentOrder(bookingId);
+    if (!orderRes.body.success || !orderRes.body.data) {
+      return toActionResult(
+        orderRes.status,
+        { success: false, message: orderRes.body.message },
+        'Unable to create payment order.'
+      );
+    }
+    const { payment, gatewayMode } = orderRes.body.data;
+    if (gatewayMode === 'razorpay') {
+      return {
+        ok: false,
+        status: 400,
+        message: 'Razorpay live checkout window is required for live gateway orders.',
+      };
+    }
+    const verifyRes = await kumbhparkApi.verifyPayment({
+      bookingId,
+      orderId: payment.providerOrderId,
+      paymentId: `pay_sandbox_${Date.now()}`,
+    });
+    if (verifyRes.body.success && verifyRes.body.data?.payment) {
+      await refreshRoleData(currentUser);
+      return {
+        ok: true,
+        status: verifyRes.status,
+        message: verifyRes.body.message || 'Payment confirmed.',
+        data: verifyRes.body.data.payment,
+      };
+    }
+    return toActionResult(
+      verifyRes.status,
+      { success: false, message: verifyRes.body.message },
+      'Payment verification failed.'
+    );
+  };
+
+  const createBookingReview: KumbhParkContextValue['createBookingReview'] = async (
+    bookingId,
+    rating,
+    comment
+  ) => {
+    const { status, body } = await kumbhparkApi.createBookingReview(bookingId, { rating, comment });
+    if (body.success && body.data?.review) {
+      return {
+        ok: true,
+        status,
+        message: body.message || 'Review submitted.',
+        data: body.data.review,
+      };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Could not submit review.');
+  };
+
   const decideBooking: KumbhParkContextValue['decideBooking'] = async (
     bookingId,
     decision,
@@ -502,6 +604,36 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { ok: true, status, message: body.message || `Booking ${decision}.`, data: body.data.booking };
     }
     return toActionResult(status, { success: false, message: body.message }, 'Decision failed.');
+  };
+
+  const checkInBooking: KumbhParkContextValue['checkInBooking'] = async (bookingId, qrToken) => {
+    const { status, body } = await kumbhparkApi.checkInBooking(bookingId, qrToken);
+    if (body.success && body.data?.booking) {
+      await refreshRoleData(currentUser);
+      return { ok: true, status, message: body.message || 'Checked in.', data: body.data.booking };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Check-in failed.');
+  };
+
+  const checkOutBooking: KumbhParkContextValue['checkOutBooking'] = async (bookingId) => {
+    const { status, body } = await kumbhparkApi.checkOutBooking(bookingId);
+    if (body.success && body.data?.booking) {
+      await refreshRoleData(currentUser);
+      return { ok: true, status, message: body.message || 'Checked out.', data: body.data.booking };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Check-out failed.');
+  };
+
+  const updateListingSchedule: KumbhParkContextValue['updateListingSchedule'] = async (
+    listingId,
+    input
+  ) => {
+    const { status, body } = await kumbhparkApi.updateListingSchedule(listingId, input);
+    if (body.success && body.data?.listing) {
+      await refreshRoleData(currentUser);
+      return { ok: true, status, message: body.message || 'Schedule updated.', data: body.data.listing };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Schedule update failed.');
   };
 
   const createListing: KumbhParkContextValue['createListing'] = async (input) => {
@@ -564,6 +696,23 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
       return { ok: true, status, message: body.message || 'Listing updated.', data: body.data.listing };
     }
     return toActionResult(status, { success: false, message: body.message }, 'Action failed.');
+  };
+
+  const updateListingCapacity: KumbhParkContextValue['updateListingCapacity'] = async (
+    listingId,
+    capacity,
+    reason
+  ) => {
+    const { status, body } = await kumbhparkApi.adminUpdateListingCapacity(
+      listingId,
+      capacity,
+      reason
+    );
+    if (body.success && body.data?.listing) {
+      await Promise.all([refreshRoleData(currentUser), refreshPublic()]);
+      return { ok: true, status, message: body.message || 'Capacity updated.', data: body.data.listing };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Capacity update failed.');
   };
 
   const toggleSuspendUser: KumbhParkContextValue['toggleSuspendUser'] = async (userId, reason) => {
@@ -634,9 +783,26 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return toActionResult(status, { success: false, message: body.message }, 'Report failed.');
   };
 
+  const submitSupportMessage: KumbhParkContextValue['submitSupportMessage'] = async (input) => {
+    const { status, body } = await kumbhparkApi.submitSupportMessage(input);
+    if (body.success && body.data?.supportMessage) {
+      return {
+        ok: true,
+        status,
+        message: body.message || 'Support request recorded.',
+        data: body.data.supportMessage,
+      };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Could not send message.');
+  };
+
   const markNotificationsRead = async () => {
     await kumbhparkApi.markNotificationsRead();
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+  };
+
+  const refreshData = async () => {
+    await Promise.all([refreshPublic(), refreshRoleData(currentUser)]);
   };
 
   return (
@@ -658,7 +824,9 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         login,
         quickSwitchDemoUser,
         logout,
+        logoutAll,
         requestPasswordReset,
+        confirmPasswordReset,
         updateProfile,
         requestAccountDeletion,
         getPublicListings,
@@ -670,20 +838,29 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         fetchSlotAvailability,
         requestBooking,
         cancelBooking,
+        extendBooking,
+        payBooking,
+        createBookingReview,
         decideBooking,
+        checkInBooking,
+        checkOutBooking,
         createListing,
         updateListing,
+        updateListingSchedule,
         toggleListingAvailability,
         deleteListing,
         moderateListing,
         toggleSuspendListing,
+        updateListingCapacity,
         toggleSuspendUser,
         promoteUserToAdmin,
         adminOverrideBooking,
         resolveReport,
         refreshAuditLogs,
         submitAbuseReport,
+        submitSupportMessage,
         markNotificationsRead,
+        refreshData,
       }}
     >
       {children}

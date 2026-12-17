@@ -1,5 +1,3 @@
-import { env } from './env.ts';
-
 export type LogLevel = 'info' | 'warn' | 'error';
 
 export interface LogContext {
@@ -37,7 +35,7 @@ function sanitizeMeta(meta?: LogContext): Record<string, unknown> {
 }
 
 function writeLog(level: LogLevel, message: string, meta?: LogContext): void {
-  if (env.nodeEnv === 'test' && level === 'info') {
+  if (process.env.NODE_ENV === 'test' && level === 'info') {
     return;
   }
   const entry = {

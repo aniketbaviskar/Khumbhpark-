@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /api/
+Disallow: /admin
+Disallow: /dashboard
+Disallow: /owner
+
+Sitemap: https://khumbhpark.vercel.app/sitemap.xml

@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS users (
   role ENUM('visitor', 'owner', 'admin') NOT NULL,
   status ENUM('active', 'suspended', 'deleted') NOT NULL DEFAULT 'active',
   default_vehicle_number VARCHAR(32) NULL,
+  preferred_language ENUM('en', 'mr', 'hi') NOT NULL DEFAULT 'en',
+  session_version INT NOT NULL DEFAULT 1,
+  last_login_at VARCHAR(40) NULL,
   created_at VARCHAR(40) NOT NULL,
   UNIQUE KEY uq_users_tenant_email (tenant_id, email),
   KEY idx_users_tenant_role_status (tenant_id, role, status)
@@ -42,6 +45,25 @@ CREATE TABLE IF NOT EXISTS parking_spaces (
   approx_lat DOUBLE NULL,
   approx_lng DOUBLE NULL,
   photos_json MEDIUMTEXT NULL,
+  workflow_stage VARCHAR(32) NOT NULL DEFAULT 'pending_verification',
+  verification_tier VARCHAR(32) NOT NULL DEFAULT 'pending',
+  owner_name VARCHAR(120) NULL,
+  contact_phone VARCHAR(20) NULL,
+  state VARCHAR(80) NULL DEFAULT 'Maharashtra',
+  district VARCHAR(80) NULL DEFAULT 'Nashik',
+  city VARCHAR(80) NULL DEFAULT 'Nashik',
+  full_address TEXT NULL,
+  pin_code VARCHAR(12) NULL,
+  property_type VARCHAR(32) NULL DEFAULT 'residential',
+  car_capacity INT NOT NULL DEFAULT 0,
+  bike_capacity INT NOT NULL DEFAULT 0,
+  suv_capacity INT NOT NULL DEFAULT 0,
+  other_categories_json TEXT NULL,
+  min_hours INT NOT NULL DEFAULT 1,
+  max_hours INT NOT NULL DEFAULT 24,
+  pricing_json TEXT NULL,
+  facilities_json TEXT NULL,
+  availability_json TEXT NULL,
   created_at VARCHAR(40) NOT NULL,
   updated_at VARCHAR(40) NOT NULL,
   CONSTRAINT fk_spaces_owner FOREIGN KEY (owner_id) REFERENCES users(id),
@@ -67,6 +89,17 @@ CREATE TABLE IF NOT EXISTS bookings (
   decision_reason TEXT NULL,
   flagged_for_admin_review TINYINT(1) NOT NULL DEFAULT 0,
   idempotency_key VARCHAR(128) NOT NULL,
+  qr_token VARCHAR(128) NULL,
+  checked_in_at VARCHAR(40) NULL,
+  checked_out_at VARCHAR(40) NULL,
+  payment_status VARCHAR(24) NOT NULL DEFAULT 'pending',
+  commission_inr INT NOT NULL DEFAULT 0,
+  net_owner_inr INT NOT NULL DEFAULT 0,
+  vehicle_category VARCHAR(24) NULL DEFAULT 'car',
+  billable_hours INT NOT NULL DEFAULT 1,
+  hold_expires_at VARCHAR(40) NULL,
+  pricing_snapshot_json TEXT NULL,
+  extended_count INT NOT NULL DEFAULT 0,
   created_at VARCHAR(40) NOT NULL,
   decided_at VARCHAR(40) NULL,
   UNIQUE KEY uq_bookings_reference (reference_code),
@@ -136,4 +169,123 @@ CREATE TABLE IF NOT EXISTS password_reset_tokens (
   expires_at BIGINT NOT NULL,
   used_at BIGINT NULL,
   CONSTRAINT fk_reset_user FOREIGN KEY (user_id) REFERENCES users(id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS schema_migrations (
+  version VARCHAR(64) PRIMARY KEY,
+  name VARCHAR(150) NOT NULL,
+  applied_at VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS owner_profiles (
+  user_id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  property_type ENUM('residential', 'commercial', 'society', 'open_plot') NOT NULL DEFAULT 'residential',
+  kyc_status ENUM('pending', 'verified', 'rejected') NOT NULL DEFAULT 'pending',
+  payout_upi VARCHAR(120) NULL,
+  payout_account_note VARCHAR(255) NULL,
+  bank_account_last4 VARCHAR(8) NULL,
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  CONSTRAINT fk_owner_profile_user FOREIGN KEY (user_id) REFERENCES users(id),
+  KEY idx_owner_profiles_tenant_kyc (tenant_id, kyc_status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS parking_documents (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  parking_id VARCHAR(64) NOT NULL,
+  owner_id VARCHAR(64) NOT NULL,
+  doc_type ENUM('ownership', 'authority_approval', 'identity') NOT NULL,
+  doc_label VARCHAR(150) NOT NULL,
+  file_ref VARCHAR(512) NOT NULL,
+  verification_status ENUM('pending', 'verified', 'rejected') NOT NULL DEFAULT 'pending',
+  reviewed_by VARCHAR(64) NULL,
+  reviewed_at VARCHAR(40) NULL,
+  notes TEXT NULL,
+  created_at VARCHAR(40) NOT NULL,
+  CONSTRAINT fk_parking_docs_space FOREIGN KEY (parking_id) REFERENCES parking_spaces(id),
+  CONSTRAINT fk_parking_docs_owner FOREIGN KEY (owner_id) REFERENCES users(id),
+  CONSTRAINT fk_parking_docs_reviewer FOREIGN KEY (reviewed_by) REFERENCES users(id),
+  KEY idx_parking_docs_listing (tenant_id, parking_id, verification_status),
+  KEY idx_parking_docs_owner (tenant_id, owner_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS platform_settings (
+  tenant_id VARCHAR(64) PRIMARY KEY,
+  commission_bps INT NOT NULL DEFAULT 1000,
+  tax_bps INT NOT NULL DEFAULT 0,
+  booking_hold_minutes INT NOT NULL DEFAULT 15,
+  cancellation_free_hours INT NOT NULL DEFAULT 4,
+  updated_at VARCHAR(40) NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS payments (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  booking_id VARCHAR(64) NOT NULL,
+  visitor_id VARCHAR(64) NOT NULL,
+  provider ENUM('razorpay', 'upi', 'sandbox') NOT NULL,
+  provider_order_id VARCHAR(128) NOT NULL,
+  provider_payment_id VARCHAR(128) NULL,
+  base_amount_inr INT NOT NULL,
+  commission_inr INT NOT NULL DEFAULT 0,
+  tax_inr INT NOT NULL DEFAULT 0,
+  total_amount_inr INT NOT NULL,
+  currency VARCHAR(8) NOT NULL DEFAULT 'INR',
+  status ENUM('created', 'authorized', 'captured', 'failed', 'refunded') NOT NULL DEFAULT 'created',
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  CONSTRAINT fk_payments_booking FOREIGN KEY (booking_id) REFERENCES bookings(id),
+  CONSTRAINT fk_payments_visitor FOREIGN KEY (visitor_id) REFERENCES users(id),
+  KEY idx_payments_booking (tenant_id, booking_id, status),
+  KEY idx_payments_order (provider_order_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS owner_payouts (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  owner_id VARCHAR(64) NOT NULL,
+  amount_inr INT NOT NULL,
+  status ENUM('pending', 'completed', 'failed') NOT NULL DEFAULT 'pending',
+  reference_note VARCHAR(255) NULL,
+  created_at VARCHAR(40) NOT NULL,
+  settled_at VARCHAR(40) NULL,
+  CONSTRAINT fk_payouts_owner FOREIGN KEY (owner_id) REFERENCES users(id),
+  KEY idx_owner_payouts_owner (tenant_id, owner_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  parking_id VARCHAR(64) NOT NULL,
+  booking_id VARCHAR(64) NOT NULL,
+  visitor_id VARCHAR(64) NOT NULL,
+  visitor_name VARCHAR(120) NOT NULL,
+  rating TINYINT NOT NULL,
+  comment TEXT NOT NULL,
+  created_at VARCHAR(40) NOT NULL,
+  UNIQUE KEY uq_reviews_booking (tenant_id, booking_id),
+  CONSTRAINT fk_reviews_space FOREIGN KEY (parking_id) REFERENCES parking_spaces(id),
+  CONSTRAINT fk_reviews_booking FOREIGN KEY (booking_id) REFERENCES bookings(id),
+  CONSTRAINT fk_reviews_visitor FOREIGN KEY (visitor_id) REFERENCES users(id),
+  KEY idx_reviews_parking (tenant_id, parking_id, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS support_messages (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  reference_code VARCHAR(32) NOT NULL,
+  user_id VARCHAR(64) NULL,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  topic ENUM('booking', 'partner', 'complaint', 'other') NOT NULL,
+  message TEXT NOT NULL,
+  status ENUM('open', 'in_progress', 'resolved') NOT NULL DEFAULT 'open',
+  resolution_note TEXT NULL,
+  resolved_by VARCHAR(64) NULL,
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  UNIQUE KEY uq_support_reference (reference_code),
+  KEY idx_support_messages_status (tenant_id, status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

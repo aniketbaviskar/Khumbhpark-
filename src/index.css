@@ -1,33 +1,38 @@
 @import "tailwindcss";
 
 @theme {
-  --color-primary: #943400;
-  --color-primary-hover: #B44B1A;
-  --color-primary-soft: #FFE9E2;
-  --color-secondary: #1D6A51;
-  --color-secondary-soft: #A7F2D2;
-  --color-secondary-ink: #003828;
-  --color-tertiary: #005887;
-  --color-tertiary-soft: #CDE5FF;
-  --color-tertiary-ink: #001D32;
-  --color-warning: #8F4E00;
-  --color-warning-soft: #FFE8CC;
-  --color-warning-ink: #5C3000;
-  --color-error: #BA1A1A;
-  --color-error-soft: #FFDAD6;
-  --color-error-ink: #410002;
+  --color-primary: #059669;
+  --color-primary-hover: #047857;
+  --color-primary-soft: #ECFDF5;
+  --color-primary-ink: #065F46;
 
-  --color-surface: #FBF9F6;
-  --color-surface-lowest: #FFFFFF;
-  --color-surface-low: #F5F3F0;
-  --color-surface-mid: #EFEEEB;
-  --color-surface-high: #EAE8E5;
-  --color-surface-variant: #FBDCD1;
+  --color-accent: #EA580C;
+  --color-accent-hover: #C2410C;
+  --color-accent-soft: #FFF7ED;
+  --color-accent-ink: #9A3412;
 
-  --color-ink: #1B1C1A;
-  --color-ink-muted: #57423A;
-  --color-outline: #8A7269;
-  --color-outline-variant: #DEC0B6;
+  --color-navy: #0F172A;
+  --color-navy-muted: #475569;
+  --color-navy-subtle: #64748B;
+
+  --color-surface: #FFFFFF;
+  --color-surface-low: #F8FAFC;
+  --color-surface-mid: #F1F5F9;
+  --color-surface-high: #E2E8F0;
+  --color-border: #E2E8F0;
+  --color-border-strong: #CBD5E1;
+
+  --color-info: #1D4ED8;
+  --color-info-soft: #EFF6FF;
+  --color-info-ink: #1E3A8A;
+
+  --color-warning: #B45309;
+  --color-warning-soft: #FFFBEB;
+  --color-warning-ink: #78350F;
+
+  --color-error: #DC2626;
+  --color-error-soft: #FEF2F2;
+  --color-error-ink: #7F1D1D;
 
   --font-display: "Outfit", ui-sans-serif, system-ui, sans-serif;
   --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
@@ -38,10 +43,11 @@
   html {
     font-family: var(--font-sans);
     background-color: var(--color-surface);
-    color: var(--color-ink);
+    color: var(--color-navy);
+    scroll-behavior: smooth;
   }
 
-  h1, h2, h3, .font-display {
+  h1, h2, h3, h4, .font-display {
     font-family: var(--font-display);
   }
 
@@ -49,7 +55,15 @@
     font-variant-numeric: tabular-nums;
   }
 
+  :focus-visible {
+    outline: 2px solid var(--color-primary);
+    outline-offset: 2px;
+  }
+
   @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
       animation-iteration-count: 1 !important;

@@ -15,5 +15,6 @@
   - **L3 Ownership Policy:** Services verify `listing.ownerId === actor.id` or `booking.visitorId === actor.id`.
   - **L4 Actor-Scoped Repositories:** Parameterized SQL queries only (`?` placeholders); no SQL string interpolation; repository methods accept `actor` and scope queries by `tenant_id` and ownership.
   - **L5 Database Controls:** Foreign keys, `CHECK`/enum constraints, `UNIQUE` constraints on email and idempotency keys.
-- **Headers & CORS:** Security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, HSTS in production, `X-Powered-By` disabled) and strict origin CORS.
-- **Secrets & Error Leakage (`NFR-11`):** `SESSION_SECRET`, `DB_*`, and API keys read from environment only; `passwordHash` stripped from all User DTOs; stack traces omitted in production responses.
+- **Headers & CORS:** Security headers (`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin`, `Permissions-Policy`, HSTS in production, `X-Powered-By` disabled) and strict production CORS allowlist (`https://khumbhpark.vercel.app`, `APP_URL`, `CORS_ORIGINS`).
+- **Payment & Media Verification:** Razorpay payment captures and webhooks verify timing-safe HMAC-SHA256 signatures (sandbox capture disabled in production); Cloudinary uploads enforce magic-byte header validation, size limits, and signed public IDs scoped to tenant/owner/listing.
+- **Secrets & Error Leakage (`NFR-11`):** `SESSION_SECRET`, `DB_*`, `MONGODB_URI`, Razorpay, and Cloudinary keys read from environment only; `passwordHash` stripped from all User DTOs; payout UPI masked on reads; stack traces omitted in production responses.

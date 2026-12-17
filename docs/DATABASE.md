@@ -118,4 +118,15 @@ Derived from PRD Section 14, Architecture PDF Page 2 & Page 4, and frontend `src
 ## Soft Deletion & Audit Rules
 - **Users:** Soft-deleted & anonymized (`status='deleted'`, `name='Deleted User'`, `email='deleted_<id>@anonymised.local'`, `phone='0000000000'`) when no active future accepted bookings exist; user's listings set to `status='removed', available=false`.
 - **Listings:** Soft-removed (`status='removed', available=false`) when no active future accepted bookings exist.
+
+### 9. Phase 3–6 Extensions (`schema.sqlite.sql`, `schema.mysql.sql`, `migrations.ts`, `database.ts`)
+- `owner_profiles`: Partner property type, KYC status, masked UPI (`payout_upi`), `bank_account_last4`, `payout_account_note`.
+- `parking_documents`: Ownership, authority approval, and identity verification documents with reviewer status.
+- `platform_settings`: Per-tenant `commission_bps`, `tax_bps`, `booking_hold_minutes`, `cancellation_free_hours`.
+- `payments`: `razorpay`/`upi`/`sandbox` orders, captured payment IDs, base/commission/tax/total amounts, refund status.
+- `owner_payouts`: Recorded payout settlements with UTR/reference notes.
+- `media_assets`: Signed Cloudinary upload authorizations, attachment expiry, and orphan cleanup lifecycle.
+- `reviews`: Verified visitor reviews (`UNIQUE(tenant_id, booking_id)`).
+- `support_messages`: Public contact/complaint tickets (`KP-SUP-...`) with admin workflow status.
+- `schema_migrations`: Idempotent migration tracking across SQLite, MySQL, and MongoDB.
 - **Audit Logs:** Strictly append-only; no update or delete repository methods exist.

@@ -1,10 +1,13 @@
 import fs from 'fs';
+import { createRequire } from 'module';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { DatabaseSync, SQLInputValue } from 'node:sqlite';
+import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
 import type { Pool, PoolConnection, RowDataPacket } from 'mysql2/promise';
 import { ClientSession, Db, MongoClient } from 'mongodb';
 import { EnvConfig } from './env.ts';
+import { logger } from './logger.ts';
+import { runMongoMigrations, runSqlMigrations } from '../db/migrations.ts';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_DIR = path.resolve(__dirname, '..', 'db');
@@ -83,7 +86,9 @@ class SqliteDatabase implements DatabaseClient {
     if (dbPath !== ':memory:') {
       fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     }
-    this.db = new DatabaseSync(dbPath);
+    const require = createRequire(import.meta.url);
+    const { DatabaseSync: SqliteSync } = require('node:sqlite') as typeof import('node:sqlite');
+    this.db = new SqliteSync(dbPath);
     this.db.exec('PRAGMA foreign_keys = ON;');
     this.db.exec('PRAGMA journal_mode = WAL;');
     this.db.exec('PRAGMA busy_timeout = 5000;');
@@ -94,6 +99,7 @@ class SqliteDatabase implements DatabaseClient {
     const schemaPath = path.join(DB_DIR, 'schema.sqlite.sql');
     const sql = fs.readFileSync(schemaPath, 'utf8');
     this.db.exec(sql);
+    await runSqlMigrations(this.executor);
   }
 
   query<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
@@ -217,6 +223,7 @@ class MysqlDatabase implements DatabaseClient {
     const schemaPath = path.join(DB_DIR, 'schema.mysql.sql');
     const sql = fs.readFileSync(schemaPath, 'utf8');
     await pool.query(sql);
+    await runSqlMigrations(new MysqlExecutor(pool), this.cfg.dbName);
   }
 
   async query<T = Record<string, unknown>>(sql: string, params: SqlParam[] = []): Promise<T[]> {
@@ -279,6 +286,7 @@ class MongoDatabase implements DatabaseClient {
   private readonly cfg: EnvConfig;
   private mongoClient: MongoClient | null = null;
   private dbInstance: Db | null = null;
+  private connectingPromise: Promise<{ client: MongoClient; db: Db }> | null = null;
   private txQueue: Promise<unknown> = Promise.resolve();
 
   constructor(cfg: EnvConfig) {
@@ -296,19 +304,48 @@ class MongoDatabase implements DatabaseClient {
     if (this.mongoClient && this.dbInstance) {
       return { client: this.mongoClient, db: this.dbInstance };
     }
+    if (this.connectingPromise) {
+      return this.connectingPromise;
+    }
     if (!this.cfg.mongodbUri) {
       throw new Error('MONGODB_URI is required when DB_CLIENT=mongodb.');
     }
     if (this.cfg.mongodbUri.includes('<db_password>')) {
       throw new Error('Replace <db_password> in MONGODB_URI with your actual MongoDB Atlas password.');
     }
+
     const client = new MongoClient(this.cfg.mongodbUri, {
+      maxPoolSize: 20,
+      minPoolSize: 2,
+      maxIdleTimeMS: 60000,
       serverSelectionTimeoutMS: 10000,
+      connectTimeoutMS: 10000,
+      socketTimeoutMS: 30000,
+      retryWrites: true,
+      retryReads: true,
     });
-    await client.connect();
-    this.mongoClient = client;
-    this.dbInstance = client.db(this.cfg.mongodbDbName);
-    return { client: this.mongoClient, db: this.dbInstance };
+
+    this.connectingPromise = (async () => {
+      try {
+        await client.connect();
+        this.mongoClient = client;
+        this.dbInstance = client.db(this.cfg.mongodbDbName);
+        return { client: this.mongoClient, db: this.dbInstance };
+      } catch (err) {
+        await client.close().catch(() => undefined);
+        this.mongoClient = null;
+        this.dbInstance = null;
+        logger.error('mongodb_connection_failed', {
+          dbName: this.cfg.mongodbDbName,
+          error: err instanceof Error ? err.message : 'Unknown connection error',
+        });
+        throw err;
+      } finally {
+        this.connectingPromise = null;
+      }
+    })();
+
+    return this.connectingPromise;
   }
 
   async initSchema(): Promise<void> {
@@ -320,6 +357,7 @@ class MongoDatabase implements DatabaseClient {
       db
         .collection('parking_spaces')
         .createIndex({ tenantId: 1, status: 1, available: 1, suspendedByAdmin: 1 }),
+      db.collection('parking_spaces').createIndex({ tenantId: 1, area: 1 }),
       db.collection('parking_spaces').createIndex({ tenantId: 1, ownerId: 1 }),
       db.collection('bookings').createIndex({ referenceCode: 1 }, { unique: true }),
       db.collection('bookings').createIndex({ tenantId: 1, idempotencyKey: 1 }, { unique: true }),
@@ -327,12 +365,32 @@ class MongoDatabase implements DatabaseClient {
         .collection('bookings')
         .createIndex({ tenantId: 1, parkingId: 1, date: 1, status: 1, startTime: 1, endTime: 1 }),
       db.collection('bookings').createIndex({ tenantId: 1, visitorId: 1 }),
+      db.collection('bookings').createIndex({ tenantId: 1, status: 1, createdAt: 1 }),
       db.collection('audit_logs').createIndex({ tenantId: 1, timestamp: -1 }),
+      db
+        .collection('audit_logs')
+        .createIndex({ tenantId: 1, targetType: 1, targetId: 1, timestamp: -1 }),
       db.collection('abuse_reports').createIndex({ tenantId: 1, targetType: 1, targetId: 1, status: 1 }),
       db.collection('notifications').createIndex({ tenantId: 1, userId: 1, read: 1, createdAt: -1 }),
       db.collection('login_attempts').createIndex({ attemptKey: 1 }, { unique: true }),
       db.collection('password_reset_tokens').createIndex({ tokenHash: 1 }, { unique: true }),
+      db.collection('owner_profiles').createIndex({ tenantId: 1, userId: 1 }, { unique: true }),
+      db.collection('owner_profiles').createIndex({ tenantId: 1, kycStatus: 1 }),
+      db.collection('parking_documents').createIndex({ tenantId: 1, parkingId: 1, verificationStatus: 1 }),
+      db.collection('parking_documents').createIndex({ tenantId: 1, ownerId: 1 }),
+      db.collection('payments').createIndex({ tenantId: 1, bookingId: 1, status: 1 }),
+      db.collection('payments').createIndex({ providerOrderId: 1 }),
+      db.collection('platform_settings').createIndex({ tenantId: 1 }, { unique: true }),
+      db.collection('owner_payouts').createIndex({ tenantId: 1, ownerId: 1, status: 1 }),
+      db.collection('media_assets').createIndex({ tenantId: 1, publicId: 1 }, { unique: true }),
+      db.collection('media_assets').createIndex({ tenantId: 1, status: 1, createdAt: 1 }),
+      db.collection('reviews').createIndex({ tenantId: 1, bookingId: 1 }, { unique: true }),
+      db.collection('reviews').createIndex({ tenantId: 1, parkingId: 1, createdAt: -1 }),
+      db.collection('support_messages').createIndex({ referenceCode: 1 }, { unique: true }),
+      db.collection('support_messages').createIndex({ tenantId: 1, status: 1, createdAt: -1 }),
+      db.collection('schema_migrations').createIndex({ version: 1 }, { unique: true }),
     ]);
+    await runMongoMigrations(db);
   }
 
   async query<T = Record<string, unknown>>(): Promise<T[]> {
@@ -358,9 +416,15 @@ class MongoDatabase implements DatabaseClient {
       try {
         let output!: T;
         try {
-          await session.withTransaction(async () => {
-            output = await fn(this.createTxExecutor(db, session));
-          });
+          await session.withTransaction(
+            async () => {
+              output = await fn(this.createTxExecutor(db, session));
+            },
+            {
+              readConcern: { level: 'snapshot' },
+              writeConcern: { w: 'majority' },
+            }
+          );
           return output;
         } catch (err) {
           const msg = err instanceof Error ? err.message : '';

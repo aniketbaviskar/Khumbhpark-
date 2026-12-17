@@ -11,6 +11,9 @@ interface UserRow {
   role: UserRole;
   status: UserStatus;
   default_vehicle_number: string | null;
+  preferred_language?: 'en' | 'mr' | 'hi';
+  session_version?: number;
+  last_login_at?: string | null;
   created_at: string;
 }
 
@@ -39,6 +42,9 @@ function mapUserRow(row: UserRow): User {
     role: row.role,
     status: row.status,
     defaultVehicleNumber: row.default_vehicle_number ?? undefined,
+    preferredLanguage: row.preferred_language ?? 'en',
+    sessionVersion: row.session_version ?? 1,
+    lastLoginAt: row.last_login_at ?? undefined,
     createdAt: row.created_at,
   };
 }
@@ -133,7 +139,7 @@ export const userRepository = {
   async updateProfile(
     db: DbExecutor,
     actor: Actor,
-    input: { name: string; phone: string; defaultVehicleNumber?: string }
+    input: { name: string; phone: string; defaultVehicleNumber?: string; preferredLanguage?: 'en' | 'mr' | 'hi' }
   ): Promise<User | null> {
     if (db.client === 'mongodb' && db.mongo) {
       const setPayload: Partial<User> = {
@@ -142,6 +148,9 @@ export const userRepository = {
       };
       if (input.defaultVehicleNumber !== undefined) {
         setPayload.defaultVehicleNumber = input.defaultVehicleNumber;
+      }
+      if (input.preferredLanguage !== undefined) {
+        setPayload.preferredLanguage = input.preferredLanguage;
       }
       await db.mongo.db
         .collection<User>('users')
@@ -154,17 +163,61 @@ export const userRepository = {
     }
 
     await db.execute(
-      `UPDATE users SET name = ?, phone = ?, default_vehicle_number = COALESCE(?, default_vehicle_number)
+      `UPDATE users
+       SET name = ?,
+           phone = ?,
+           default_vehicle_number = COALESCE(?, default_vehicle_number),
+           preferred_language = COALESCE(?, preferred_language)
        WHERE tenant_id = ? AND id = ? AND status != 'deleted'`,
       [
         input.name,
         input.phone,
         input.defaultVehicleNumber ?? null,
+        input.preferredLanguage ?? null,
         actor.tenantId,
         actor.id,
       ]
     );
     return this.findById(db, actor.tenantId, actor.id);
+  },
+
+  async recordLastLogin(db: DbExecutor, tenantId: string, userId: string): Promise<void> {
+    const nowIso = new Date().toISOString();
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne(
+          { tenantId, id: userId },
+          { $set: { lastLoginAt: nowIso } },
+          { session: db.mongo.session }
+        );
+      return;
+    }
+    await db.execute('UPDATE users SET last_login_at = ? WHERE tenant_id = ? AND id = ?', [
+      nowIso,
+      tenantId,
+      userId,
+    ]);
+  },
+
+  async incrementSessionVersion(db: DbExecutor, tenantId: string, userId: string): Promise<number> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<User>('users')
+        .updateOne(
+          { tenantId, id: userId },
+          { $inc: { sessionVersion: 1 } },
+          { session: db.mongo.session }
+        );
+      const updated = await this.findById(db, tenantId, userId);
+      return updated?.sessionVersion ?? 1;
+    }
+    await db.execute(
+      'UPDATE users SET session_version = COALESCE(session_version, 1) + 1 WHERE tenant_id = ? AND id = ?',
+      [tenantId, userId]
+    );
+    const updated = await this.findById(db, tenantId, userId);
+    return updated?.sessionVersion ?? 1;
   },
 
   async anonymizeSelf(db: DbExecutor, actor: Actor): Promise<void> {
@@ -265,15 +318,18 @@ export const userRepository = {
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<User>('users')
-        .updateOne({ tenantId, id: userId }, { $set: { role } }, { session: db.mongo.session });
+        .updateOne(
+          { tenantId, id: userId },
+          { $set: { role }, $inc: { sessionVersion: 1 } },
+          { session: db.mongo.session }
+        );
       return this.findById(db, tenantId, userId);
     }
 
-    await db.execute('UPDATE users SET role = ? WHERE tenant_id = ? AND id = ?', [
-      role,
-      tenantId,
-      userId,
-    ]);
+    await db.execute(
+      'UPDATE users SET role = ?, session_version = COALESCE(session_version, 1) + 1 WHERE tenant_id = ? AND id = ?',
+      [role, tenantId, userId]
+    );
     return this.findById(db, tenantId, userId);
   },
 

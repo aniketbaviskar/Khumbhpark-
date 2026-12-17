@@ -20,6 +20,27 @@ export interface Actor {
   requestId: string;
 }
 
+export type PreferredLanguage = 'en' | 'mr' | 'hi';
+export type VehicleCategory = 'two_wheeler' | 'car' | 'suv' | 'tempo' | 'bus';
+
+export interface PricingSnapshot {
+  vehicleCategory: VehicleCategory;
+  hourlyRateInr: number;
+  durationMinutes: number;
+  billableHours: number;
+  specialDayMultiplier: number;
+  baseAmountInr: number;
+  commissionBps: number;
+  commissionInr: number;
+  taxBps: number;
+  taxInr: number;
+  totalAmountInr: number;
+  billingRule: string;
+}
+export type VerificationType = 'private_verified' | 'authority_approved' | 'pending';
+export type DocumentType = 'ownership' | 'authority_approval' | 'identity';
+export type DocumentVerificationStatus = 'pending' | 'verified' | 'rejected';
+
 export interface User {
   id: string;
   tenantId: string;
@@ -30,6 +51,82 @@ export interface User {
   role: UserRole;
   status: UserStatus;
   defaultVehicleNumber?: string;
+  preferredLanguage?: PreferredLanguage;
+  sessionVersion?: number;
+  lastLoginAt?: string;
+  createdAt: string;
+}
+
+export type WorkflowStage =
+  | 'draft'
+  | 'pending_verification'
+  | 'under_review'
+  | 'approved'
+  | 'rejected'
+  | 'suspended';
+
+export interface ListingFacilities {
+  cctv?: boolean;
+  securityGuard?: boolean;
+  covered?: boolean;
+  lighting?: boolean;
+  toilet?: boolean;
+  drinkingWater?: boolean;
+  evCharging?: boolean;
+}
+
+export interface ListingPricingConfig {
+  carRate?: number;
+  bikeRate?: number;
+  suvRate?: number;
+  tempoRate?: number;
+  specialDayMultiplier?: number;
+  specialDayLabel?: string;
+}
+
+export interface ListingAvailabilitySchedule {
+  openTime: string;
+  closeTime: string;
+  weeklyDays: string[];
+  blockedDates: string[];
+  specialDays?: Array<{ date: string; capacityOverride?: number; note?: string }>;
+}
+
+export interface OwnerProfile {
+  userId: string;
+  tenantId: string;
+  propertyType: 'residential' | 'commercial' | 'society' | 'open_plot';
+  kycStatus: 'pending' | 'verified' | 'rejected';
+  payoutUpi?: string;
+  payoutAccountNote?: string;
+  bankAccountLast4?: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OwnerPayout {
+  id: string;
+  tenantId: string;
+  ownerId: string;
+  amountInr: number;
+  status: 'pending' | 'completed' | 'failed';
+  referenceNote?: string;
+  createdAt: string;
+  settledAt?: string;
+}
+
+export interface ParkingDocument {
+  id: string;
+  tenantId: string;
+  parkingId: string;
+  ownerId: string;
+  docType: DocumentType;
+  docLabel: string;
+  fileRef: string;
+  verificationStatus: DocumentVerificationStatus;
+  reviewedBy?: string;
+  reviewedAt?: string;
+  notes?: string;
   createdAt: string;
 }
 
@@ -38,8 +135,13 @@ export type UserDTO = Omit<User, 'passwordHash'>;
 export interface ParkingPhoto {
   id: string;
   name: string;
-  dataUrl: string;
+  url?: string;
+  publicId?: string;
+  dataUrl?: string;
   sizeBytes: number;
+  format?: string;
+  width?: number;
+  height?: number;
 }
 
 export interface ParkingSpace {
@@ -54,11 +156,30 @@ export interface ParkingSpace {
   pricePerHour: number;
   capacity: number;
   status: ListingStatus;
+  workflowStage?: WorkflowStage;
+  verificationTier?: VerificationType;
   available: boolean;
   suspendedByAdmin: boolean;
   rejectionReason?: string;
   approxCoords?: { lat: number; lng: number };
   photos?: ParkingPhoto[];
+  ownerName?: string;
+  contactPhone?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  fullAddress?: string;
+  pinCode?: string;
+  propertyType?: 'residential' | 'commercial' | 'society' | 'open_plot';
+  carCapacity?: number;
+  bikeCapacity?: number;
+  suvCapacity?: number;
+  otherCategories?: string[];
+  minHours?: number;
+  maxHours?: number;
+  pricingConfig?: ListingPricingConfig;
+  facilities?: ListingFacilities;
+  availabilitySchedule?: ListingAvailabilitySchedule;
   createdAt: string;
   updatedAt: string;
 }
@@ -75,7 +196,75 @@ export interface PublicParkingProjection {
   hostDisplayName: string;
   approxCoords?: { lat: number; lng: number };
   photos?: ParkingPhoto[];
+  verificationTier?: VerificationType;
+  facilities?: ListingFacilities;
+  operatingHours?: { openTime: string; closeTime: string };
+  minHours?: number;
+  maxHours?: number;
+  pricingConfig?: ListingPricingConfig;
+  carCapacity?: number;
+  bikeCapacity?: number;
+  suvCapacity?: number;
+  otherCategories?: string[];
+  distanceKm?: number;
+  averageRating?: number;
+  reviewCount?: number;
   createdAt: string;
+}
+
+export interface PlatformSettings {
+  tenantId: string;
+  commissionBps: number;
+  taxBps: number;
+  bookingHoldMinutes: number;
+  cancellationFreeHours: number;
+  updatedAt: string;
+}
+
+export interface PaymentRecord {
+  id: string;
+  tenantId: string;
+  bookingId: string;
+  visitorId: string;
+  provider: 'razorpay' | 'upi' | 'sandbox';
+  providerOrderId: string;
+  providerPaymentId?: string;
+  baseAmountInr: number;
+  commissionInr: number;
+  taxInr: number;
+  totalAmountInr: number;
+  currency: string;
+  status: 'created' | 'authorized' | 'captured' | 'failed' | 'refunded';
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ParkingReview {
+  id: string;
+  tenantId: string;
+  parkingId: string;
+  bookingId: string;
+  visitorId: string;
+  visitorName: string;
+  rating: number;
+  comment: string;
+  createdAt: string;
+}
+
+export interface SupportMessage {
+  id: string;
+  tenantId: string;
+  referenceCode: string;
+  userId?: string;
+  name: string;
+  email: string;
+  topic: 'booking' | 'partner' | 'complaint' | 'other';
+  message: string;
+  status: 'open' | 'in_progress' | 'resolved';
+  resolutionNote?: string;
+  resolvedBy?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface Booking {
@@ -93,6 +282,17 @@ export interface Booking {
   decisionReason?: string;
   flaggedForAdminReview?: boolean;
   idempotencyKey: string;
+  qrToken?: string;
+  checkedInAt?: string;
+  checkedOutAt?: string;
+  paymentStatus?: 'pending' | 'paid' | 'refunded';
+  commissionInr?: number;
+  netOwnerInr?: number;
+  vehicleCategory?: VehicleCategory;
+  billableHours?: number;
+  holdExpiresAt?: string;
+  pricingSnapshot?: PricingSnapshot;
+  extendedCount?: number;
   createdAt: string;
   decidedAt?: string;
 }

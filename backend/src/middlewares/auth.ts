@@ -12,6 +12,7 @@ export interface SessionPayload {
   uid: string;
   role: UserRole;
   tenantId: string;
+  sv?: number;
   iat: number;
   lastActivityAt: number;
 }
@@ -19,7 +20,7 @@ export interface SessionPayload {
 export function issueSessionCookie(
   res: Response,
   cfg: EnvConfig,
-  user: { id: string; role: UserRole; tenantId: string },
+  user: { id: string; role: UserRole; tenantId: string; sessionVersion?: number },
   lastActivityAt = Date.now()
 ): void {
   const token = signHmacPayload(
@@ -27,6 +28,7 @@ export function issueSessionCookie(
       uid: user.id,
       role: user.role,
       tenantId: user.tenantId,
+      sv: user.sessionVersion ?? 1,
       iat: Date.now(),
       lastActivityAt,
     } satisfies SessionPayload,
@@ -77,6 +79,12 @@ export function createSessionMiddleware(db: DatabaseClient, cfg: EnvConfig) {
         return;
       }
 
+      if ((payload.sv ?? 1) !== (userRow.sessionVersion ?? 1)) {
+        clearCookie(res, SESSION_COOKIE_NAME, cfg.nodeEnv === 'production');
+        next(new AppError(401, 'Your session is no longer valid. Please sign in again.', 'SESSION_EXPIRED'));
+        return;
+      }
+
       req.actor = {
         id: userRow.id,
         role: userRow.role,
@@ -91,6 +99,7 @@ export function createSessionMiddleware(db: DatabaseClient, cfg: EnvConfig) {
           id: userRow.id,
           role: userRow.role,
           tenantId: userRow.tenantId,
+          sessionVersion: userRow.sessionVersion ?? 1,
         });
       }
 

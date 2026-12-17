@@ -1,10 +1,23 @@
 import { DatabaseClient } from '../config/database.ts';
-import { Actor, Booking, ParkingSpace, UserDTO } from '../models/types.ts';
+import {
+  Actor,
+  Booking,
+  DocumentVerificationStatus,
+  OwnerPayout,
+  ParkingDocument,
+  ParkingSpace,
+  PlatformSettings,
+  UserDTO,
+} from '../models/types.ts';
 import { bookingRepository } from '../repositories/bookingRepository.ts';
 import { listingRepository } from '../repositories/listingRepository.ts';
+import { ownerProfileRepository } from '../repositories/ownerProfileRepository.ts';
+import { paymentRepository } from '../repositories/paymentRepository.ts';
 import { reportRepository } from '../repositories/reportRepository.ts';
+import { supportRepository } from '../repositories/supportRepository.ts';
 import { toUserDTO, userRepository } from '../repositories/userRepository.ts';
 import { AppError } from '../utils/appError.ts';
+import { generateId } from '../utils/crypto.ts';
 import { AuditService } from './auditService.ts';
 import { NotificationService } from './notificationService.ts';
 
@@ -29,6 +42,8 @@ export class AdminService {
     const bookings = await bookingRepository.listForAdmin(this.db, actor, {});
     const reports = await reportRepository.listForAdmin(this.db, actor);
     const areas = await listingRepository.listActiveAreas(this.db, actor.tenantId);
+    const supportMessages = await supportRepository.listForAdmin(this.db, actor.tenantId);
+    const payouts = await ownerProfileRepository.listAllPayouts(this.db, actor.tenantId);
 
     const pendingListings = listings.filter((s) => s.status === 'pending').length;
     const approvedListings = listings.filter(
@@ -36,6 +51,19 @@ export class AdminService {
     ).length;
     const acceptedBookings = bookings.filter((b) => b.status === 'accepted').length;
     const openReports = reports.filter((r) => r.status === 'open').length;
+    const openSupportMessages = supportMessages.filter((m) => m.status !== 'resolved').length;
+    const revenueBookings = bookings.filter(
+      (b) => b.status === 'accepted' || b.status === 'completed' || b.paymentStatus === 'paid'
+    );
+    const gmvInr = revenueBookings.reduce((sum, b) => sum + b.estimatedAmountInr, 0);
+    const platformCommissionInr = revenueBookings.reduce(
+      (sum, b) => sum + (b.commissionInr ?? 0),
+      0
+    );
+    const paidBookingsCount = bookings.filter((b) => b.paymentStatus === 'paid').length;
+    const settledPayoutsInr = payouts
+      .filter((p) => p.status === 'completed')
+      .reduce((sum, p) => sum + p.amountInr, 0);
 
     const areaCounts = areas
       .map((a) => ({
@@ -58,6 +86,13 @@ export class AdminService {
         totalBookings: bookings.length,
         acceptedBookings,
         openReports,
+        openSupportMessages,
+      },
+      financials: {
+        gmvInr,
+        platformCommissionInr,
+        paidBookingsCount,
+        settledPayoutsInr,
       },
       areaCounts,
     };
@@ -255,8 +290,12 @@ export class AdminService {
     return this.db.withTransaction(async (tx) => {
       const existing = await bookingRepository.findById(tx, actor.tenantId, bookingId, true);
       if (!existing) throw AppError.notFound('Booking not found.');
+      if (existing.status === 'cancelled') return existing;
+      if (existing.status === 'completed') {
+        throw AppError.conflict('Completed bookings cannot be overridden.');
+      }
 
-      const updated = await bookingRepository.updateStatus(
+      let updated = await bookingRepository.updateStatus(
         tx,
         actor.tenantId,
         bookingId,
@@ -265,6 +304,13 @@ export class AdminService {
         true
       );
       if (!updated) throw AppError.notFound('Booking not found.');
+
+      if (existing.paymentStatus === 'paid') {
+        await paymentRepository.markRefundedByBooking(tx, actor.tenantId, existing.id);
+        updated =
+          (await bookingRepository.updatePaymentStatus(tx, actor.tenantId, existing.id, 'refunded')) ??
+          updated;
+      }
 
       await this.auditService.record(tx, actor, {
         action: 'booking.admin_cancelled',
@@ -320,5 +366,215 @@ export class AdminService {
       reason: 'Admin exported privacy-scoped CSV report.',
     });
     return csv;
+  }
+
+  async verifyDocument(
+    actor: Actor,
+    docId: string,
+    status: 'verified' | 'rejected',
+    notes?: string
+  ): Promise<ParkingDocument> {
+    return this.db.withTransaction(async (tx) => {
+      const existing = await ownerProfileRepository.findDocumentById(tx, actor.tenantId, docId);
+      if (!existing) throw AppError.notFound('Document not found.');
+      const updated = await ownerProfileRepository.verifyDocument(
+        tx,
+        actor.tenantId,
+        docId,
+        status,
+        actor.id,
+        notes
+      );
+      if (!updated) throw AppError.notFound('Document not found.');
+
+      await this.auditService.record(tx, actor, {
+        action: status === 'verified' ? 'listing_document.verified' : 'listing_document.rejected',
+        targetType: 'listing',
+        targetId: existing.parkingId,
+        targetLabel: `${existing.docLabel} (${existing.docType})`,
+        oldValue: existing.verificationStatus,
+        newValue: status,
+        reason: notes,
+      });
+
+      return updated;
+    });
+  }
+
+  async listDocuments(
+    actor: Actor,
+    status?: DocumentVerificationStatus
+  ): Promise<ParkingDocument[]> {
+    return ownerProfileRepository.listAllDocuments(this.db, actor.tenantId, status);
+  }
+
+  async updateListingCapacity(
+    actor: Actor,
+    listingId: string,
+    capacity: number,
+    reason: string
+  ): Promise<ParkingSpace> {
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 10000) {
+      throw AppError.validation('Capacity must be a whole number between 1 and 10000.');
+    }
+    if (!reason.trim()) {
+      throw AppError.validation('Reason is required to adjust parking capacity.');
+    }
+
+    return this.db.withTransaction(async (tx) => {
+      const existing = await listingRepository.findById(tx, actor.tenantId, listingId, true);
+      if (!existing || existing.status === 'removed') {
+        throw AppError.notFound('Listing not found.');
+      }
+
+      if (capacity < existing.capacity) {
+        const bookings = await bookingRepository.listForAdmin(tx, actor, { status: 'accepted' });
+        const activeOnListing = bookings.filter((b) => b.parkingId === existing.id);
+        for (const b of activeOnListing) {
+          const overlaps = await bookingRepository.countOverlapping(
+            tx,
+            actor.tenantId,
+            existing.id,
+            b.date,
+            b.startTime,
+            b.endTime,
+            ['accepted']
+          );
+          if (overlaps > capacity) {
+            throw AppError.conflict(
+              `Cannot reduce capacity to ${capacity}: ${overlaps} accepted bookings already overlap on ${b.date}.`
+            );
+          }
+        }
+      }
+
+      const updated = await listingRepository.setCapacityByAdmin(tx, actor, listingId, capacity);
+      if (!updated) throw AppError.notFound('Listing not found.');
+
+      await this.auditService.record(tx, actor, {
+        action: 'listing.capacity_updated',
+        targetType: 'listing',
+        targetId: existing.id,
+        targetLabel: existing.title,
+        oldValue: String(existing.capacity),
+        newValue: String(capacity),
+        reason: reason.trim(),
+      });
+
+      await this.notificationService.pushInApp(tx, actor.tenantId, {
+        userId: existing.ownerId,
+        title: `Listing capacity updated · ${existing.title}`,
+        message: `Admin adjusted capacity from ${existing.capacity} to ${capacity}. Reason: ${reason.trim()}`,
+        variant: 'info',
+      });
+
+      return updated;
+    });
+  }
+
+  async getPlatformSettings(actor: Actor): Promise<PlatformSettings> {
+    return ownerProfileRepository.getPlatformSettings(this.db, actor.tenantId);
+  }
+
+  async updatePlatformSettings(
+    actor: Actor,
+    input: {
+      commissionBps: number;
+      taxBps: number;
+      bookingHoldMinutes: number;
+      cancellationFreeHours: number;
+    }
+  ): Promise<PlatformSettings> {
+    if (
+      !Number.isInteger(input.commissionBps) ||
+      input.commissionBps < 0 ||
+      input.commissionBps > 5000
+    ) {
+      throw AppError.validation('Commission must be between 0 and 5000 bps (0%–50%).');
+    }
+    if (!Number.isInteger(input.taxBps) || input.taxBps < 0 || input.taxBps > 3000) {
+      throw AppError.validation('Tax must be between 0 and 3000 bps (0%–30%).');
+    }
+    if (
+      !Number.isInteger(input.bookingHoldMinutes) ||
+      input.bookingHoldMinutes < 5 ||
+      input.bookingHoldMinutes > 120
+    ) {
+      throw AppError.validation('Hold minutes must be between 5 and 120.');
+    }
+    if (
+      !Number.isInteger(input.cancellationFreeHours) ||
+      input.cancellationFreeHours < 0 ||
+      input.cancellationFreeHours > 72
+    ) {
+      throw AppError.validation('Free cancellation window must be between 0 and 72 hours.');
+    }
+
+    const updated = await ownerProfileRepository.upsertPlatformSettings(
+      this.db,
+      actor.tenantId,
+      input
+    );
+
+    await this.auditService.record(this.db, actor, {
+      action: 'system.settings_updated',
+      targetType: 'system',
+      targetId: actor.tenantId,
+      targetLabel: 'Platform Settings',
+      newValue: `commissionBps=${input.commissionBps}, taxBps=${input.taxBps}, holdMins=${input.bookingHoldMinutes}`,
+    });
+
+    return updated;
+  }
+
+  async listPayouts(actor: Actor): Promise<OwnerPayout[]> {
+    return ownerProfileRepository.listAllPayouts(this.db, actor.tenantId);
+  }
+
+  async settleOwnerPayout(
+    actor: Actor,
+    input: { ownerId: string; amountInr: number; referenceNote: string }
+  ): Promise<OwnerPayout> {
+    const amountInr = Math.round(Number(input.amountInr));
+    if (!input.ownerId || !Number.isFinite(amountInr) || amountInr <= 0) {
+      throw AppError.validation('Owner ID and positive payout amount are required.');
+    }
+    if (!input.referenceNote.trim()) {
+      throw AppError.validation('Payout reference note (e.g., UTR / batch ID) is required.');
+    }
+
+    const owner = await userRepository.findById(this.db, actor.tenantId, input.ownerId);
+    if (!owner || owner.role !== 'owner') {
+      throw AppError.notFound('Parking owner account not found.');
+    }
+
+    const nowIso = new Date().toISOString();
+    const payout: OwnerPayout = {
+      id: generateId('payo'),
+      tenantId: actor.tenantId,
+      ownerId: owner.id,
+      amountInr,
+      status: 'completed',
+      referenceNote: input.referenceNote.trim(),
+      createdAt: nowIso,
+      settledAt: nowIso,
+    };
+
+    await ownerProfileRepository.createPayout(this.db, payout);
+    await this.auditService.record(this.db, actor, {
+      action: 'payout.settled',
+      targetType: 'user',
+      targetId: owner.id,
+      targetLabel: owner.name,
+      newValue: `₹${amountInr} (${payout.referenceNote})`,
+    });
+    await this.notificationService.pushInApp(this.db, actor.tenantId, {
+      userId: owner.id,
+      title: `Payout settled · ₹${amountInr}`,
+      message: `₹${amountInr} settled to your payout account. Reference: ${payout.referenceNote}.`,
+      variant: 'success',
+    });
+
+    return payout;
   }
 }

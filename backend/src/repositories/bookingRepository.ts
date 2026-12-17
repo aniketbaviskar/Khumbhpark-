@@ -1,5 +1,13 @@
 import { DbExecutor } from '../config/database.ts';
-import { Actor, Booking, BookingStatus, ParkingSpace, User } from '../models/types.ts';
+import {
+  Actor,
+  Booking,
+  BookingStatus,
+  ParkingSpace,
+  PricingSnapshot,
+  User,
+  VehicleCategory,
+} from '../models/types.ts';
 import { isFutureBookingEndIST } from '../utils/time.ts';
 
 interface BookingRow {
@@ -17,8 +25,28 @@ interface BookingRow {
   decision_reason: string | null;
   flagged_for_admin_review: number | boolean;
   idempotency_key: string;
+  qr_token?: string | null;
+  checked_in_at?: string | null;
+  checked_out_at?: string | null;
+  payment_status?: 'pending' | 'paid' | 'refunded' | null;
+  commission_inr?: number | null;
+  net_owner_inr?: number | null;
+  vehicle_category?: VehicleCategory | null;
+  billable_hours?: number | null;
+  hold_expires_at?: string | null;
+  pricing_snapshot_json?: string | null;
+  extended_count?: number | null;
   created_at: string;
   decided_at: string | null;
+}
+
+function parseSnapshot(json?: string | null): PricingSnapshot | undefined {
+  if (!json) return undefined;
+  try {
+    return JSON.parse(json) as PricingSnapshot;
+  } catch {
+    return undefined;
+  }
 }
 
 function mapBookingRow(row: BookingRow): Booking {
@@ -37,6 +65,17 @@ function mapBookingRow(row: BookingRow): Booking {
     decisionReason: row.decision_reason ?? undefined,
     flaggedForAdminReview: Boolean(row.flagged_for_admin_review),
     idempotencyKey: row.idempotency_key,
+    qrToken: row.qr_token ?? undefined,
+    checkedInAt: row.checked_in_at ?? undefined,
+    checkedOutAt: row.checked_out_at ?? undefined,
+    paymentStatus: row.payment_status ?? 'pending',
+    commissionInr: Number(row.commission_inr ?? 0),
+    netOwnerInr: Number(row.net_owner_inr ?? 0),
+    vehicleCategory: row.vehicle_category ?? 'car',
+    billableHours: row.billable_hours ?? undefined,
+    holdExpiresAt: row.hold_expires_at ?? undefined,
+    pricingSnapshot: parseSnapshot(row.pricing_snapshot_json),
+    extendedCount: Number(row.extended_count ?? 0),
     createdAt: row.created_at,
     decidedAt: row.decided_at ?? undefined,
   };
@@ -47,6 +86,7 @@ export interface VisitorBookingView extends Booking {
   listingArea: string;
   hostName?: string;
   hostPhone?: string;
+  hasReview?: boolean;
 }
 
 export interface OwnerBookingView extends Booking {
@@ -111,6 +151,7 @@ export const bookingRepository = {
     statuses: BookingStatus[],
     excludeBookingId?: string
   ): Promise<number> {
+    const nowIso = new Date().toISOString();
     if (db.client === 'mongodb' && db.mongo) {
       const filter: Record<string, unknown> = {
         tenantId,
@@ -119,6 +160,12 @@ export const bookingRepository = {
         startTime: { $lt: endTime },
         endTime: { $gt: startTime },
         status: { $in: statuses },
+        $or: [
+          { status: { $ne: 'pending' } },
+          { holdExpiresAt: { $exists: false } },
+          { holdExpiresAt: null },
+          { holdExpiresAt: { $gt: nowIso } },
+        ],
       };
       if (excludeBookingId) {
         filter.id = { $ne: excludeBookingId };
@@ -136,6 +183,7 @@ export const bookingRepository = {
       endTime,
       startTime,
       ...statuses,
+      nowIso,
     ];
     let sql = `SELECT COUNT(*) AS cnt FROM bookings
                WHERE tenant_id = ?
@@ -143,13 +191,96 @@ export const bookingRepository = {
                  AND booking_date = ?
                  AND start_time < ?
                  AND end_time > ?
-                 AND status IN (${placeholders})`;
+                 AND status IN (${placeholders})
+                 AND (status != 'pending' OR hold_expires_at IS NULL OR hold_expires_at > ?)`;
     if (excludeBookingId) {
       sql += ' AND id != ?';
       params.push(excludeBookingId);
     }
     const row = await db.queryOne<{ cnt: number }>(sql, params);
     return Number(row?.cnt ?? 0);
+  },
+
+  async hasDuplicateVehicleOverlap(
+    db: DbExecutor,
+    tenantId: string,
+    parkingId: string,
+    date: string,
+    startTime: string,
+    endTime: string,
+    vehicleNumber: string,
+    excludeBookingId?: string
+  ): Promise<boolean> {
+    const nowIso = new Date().toISOString();
+    const normalizedVehicle = vehicleNumber.trim().toUpperCase();
+    if (db.client === 'mongodb' && db.mongo) {
+      const filter: Record<string, unknown> = {
+        tenantId,
+        parkingId,
+        date,
+        vehicleNumber: normalizedVehicle,
+        startTime: { $lt: endTime },
+        endTime: { $gt: startTime },
+        status: { $in: ['pending', 'accepted'] },
+        $or: [
+          { status: { $ne: 'pending' } },
+          { holdExpiresAt: { $exists: false } },
+          { holdExpiresAt: null },
+          { holdExpiresAt: { $gt: nowIso } },
+        ],
+      };
+      if (excludeBookingId) {
+        filter.id = { $ne: excludeBookingId };
+      }
+      const count = await db.mongo.db
+        .collection<Booking>('bookings')
+        .countDocuments(filter, { session: db.mongo.session });
+      return count > 0;
+    }
+
+    const params: (string | number)[] = [
+      tenantId,
+      parkingId,
+      date,
+      normalizedVehicle,
+      endTime,
+      startTime,
+      nowIso,
+    ];
+    let sql = `SELECT COUNT(*) AS cnt FROM bookings
+               WHERE tenant_id = ?
+                 AND parking_id = ?
+                 AND booking_date = ?
+                 AND UPPER(vehicle_number) = ?
+                 AND start_time < ?
+                 AND end_time > ?
+                 AND status IN ('pending', 'accepted')
+                 AND (status != 'pending' OR hold_expires_at IS NULL OR hold_expires_at > ?)`;
+    if (excludeBookingId) {
+      sql += ' AND id != ?';
+      params.push(excludeBookingId);
+    }
+    const row = await db.queryOne<{ cnt: number }>(sql, params);
+    return Number(row?.cnt ?? 0) > 0;
+  },
+
+  async updatePaymentStatus(
+    db: DbExecutor,
+    tenantId: string,
+    bookingId: string,
+    paymentStatus: 'pending' | 'paid' | 'refunded'
+  ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<Booking>('bookings')
+        .updateOne({ tenantId, id: bookingId }, { $set: { paymentStatus } }, { session: db.mongo.session });
+      return this.findById(db, tenantId, bookingId);
+    }
+    await db.execute(
+      'UPDATE bookings SET payment_status = ? WHERE tenant_id = ? AND id = ?',
+      [paymentStatus, tenantId, bookingId]
+    );
+    return this.findById(db, tenantId, bookingId);
   },
 
   async create(db: DbExecutor, actor: Actor, booking: Booking): Promise<Booking> {
@@ -165,8 +296,11 @@ export const bookingRepository = {
       `INSERT INTO bookings (
         id, tenant_id, reference_code, parking_id, visitor_id, booking_date,
         start_time, end_time, vehicle_number, status, estimated_amount_inr,
-        decision_reason, flagged_for_admin_review, idempotency_key, created_at, decided_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        decision_reason, flagged_for_admin_review, idempotency_key, qr_token,
+        payment_status, commission_inr, net_owner_inr, vehicle_category,
+        billable_hours, hold_expires_at, pricing_snapshot_json, extended_count,
+        created_at, decided_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
         booking.id,
         actor.tenantId,
@@ -182,11 +316,145 @@ export const bookingRepository = {
         booking.decisionReason ?? null,
         booking.flaggedForAdminReview ? 1 : 0,
         booking.idempotencyKey,
+        booking.qrToken ?? null,
+        booking.paymentStatus ?? 'pending',
+        booking.commissionInr ?? 0,
+        booking.netOwnerInr ?? 0,
+        booking.vehicleCategory ?? 'car',
+        booking.billableHours ?? 1,
+        booking.holdExpiresAt ?? null,
+        booking.pricingSnapshot ? JSON.stringify(booking.pricingSnapshot) : null,
+        booking.extendedCount ?? 0,
         booking.createdAt,
         booking.decidedAt ?? null,
       ]
     );
     return booking;
+  },
+
+  async updateExtension(
+    db: DbExecutor,
+    tenantId: string,
+    bookingId: string,
+    endTime: string,
+    billableHours: number,
+    estimatedAmountInr: number,
+    pricingSnapshot: PricingSnapshot,
+    extendedCount: number,
+    commissionInr?: number,
+    netOwnerInr?: number
+  ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db.collection<Booking>('bookings').updateOne(
+        { tenantId, id: bookingId },
+        {
+          $set: {
+            endTime,
+            billableHours,
+            estimatedAmountInr,
+            pricingSnapshot,
+            extendedCount,
+            ...(commissionInr !== undefined ? { commissionInr } : {}),
+            ...(netOwnerInr !== undefined ? { netOwnerInr } : {}),
+          },
+        },
+        { session: db.mongo.session }
+      );
+      return this.findById(db, tenantId, bookingId);
+    }
+    await db.execute(
+      `UPDATE bookings
+       SET end_time = ?, billable_hours = ?, estimated_amount_inr = ?,
+           pricing_snapshot_json = ?, extended_count = ?,
+           commission_inr = COALESCE(?, commission_inr),
+           net_owner_inr = COALESCE(?, net_owner_inr)
+       WHERE tenant_id = ? AND id = ?`,
+      [
+        endTime,
+        billableHours,
+        estimatedAmountInr,
+        JSON.stringify(pricingSnapshot),
+        extendedCount,
+        commissionInr ?? null,
+        netOwnerInr ?? null,
+        tenantId,
+        bookingId,
+      ]
+    );
+    return this.findById(db, tenantId, bookingId);
+  },
+
+  async expireStaleHolds(db: DbExecutor, tenantId: string, nowIso: string): Promise<number> {
+    if (db.client === 'mongodb' && db.mongo) {
+      const res = await db.mongo.db.collection<Booking>('bookings').updateMany(
+        {
+          tenantId,
+          status: 'pending',
+          holdExpiresAt: { $lt: nowIso },
+        },
+        { $set: { status: 'expired', decisionReason: 'Booking hold expired.' } },
+        { session: db.mongo.session }
+      );
+      return res.modifiedCount;
+    }
+    const res = await db.execute(
+      `UPDATE bookings
+       SET status = 'expired', decision_reason = 'Booking hold expired.'
+       WHERE tenant_id = ? AND status = 'pending' AND hold_expires_at IS NOT NULL AND hold_expires_at < ?`,
+      [tenantId, nowIso]
+    );
+    return res.changes;
+  },
+
+  async recordCheckIn(
+    db: DbExecutor,
+    tenantId: string,
+    bookingId: string,
+    checkedInAt: string
+  ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db
+        .collection<Booking>('bookings')
+        .updateOne({ tenantId, id: bookingId }, { $set: { checkedInAt } }, { session: db.mongo.session });
+      return this.findById(db, tenantId, bookingId);
+    }
+    await db.execute(
+      'UPDATE bookings SET checked_in_at = ? WHERE tenant_id = ? AND id = ?',
+      [checkedInAt, tenantId, bookingId]
+    );
+    return this.findById(db, tenantId, bookingId);
+  },
+
+  async recordCheckOut(
+    db: DbExecutor,
+    tenantId: string,
+    bookingId: string,
+    checkedOutAt: string,
+    commissionInr: number,
+    netOwnerInr: number
+  ): Promise<Booking | null> {
+    if (db.client === 'mongodb' && db.mongo) {
+      await db.mongo.db.collection<Booking>('bookings').updateOne(
+        { tenantId, id: bookingId },
+        {
+          $set: {
+            status: 'completed',
+            checkedOutAt,
+            commissionInr,
+            netOwnerInr,
+          },
+        },
+        { session: db.mongo.session }
+      );
+      return this.findById(db, tenantId, bookingId);
+    }
+    await db.execute(
+      `UPDATE bookings
+       SET status = 'completed', checked_out_at = ?, commission_inr = ?, net_owner_inr = ?
+       WHERE tenant_id = ? AND id = ?`,
+      [checkedOutAt, commissionInr, netOwnerInr, tenantId, bookingId]
+    );
+    return this.findById(db, tenantId, bookingId);
   },
 
   async listByVisitor(db: DbExecutor, actor: Actor): Promise<VisitorBookingView[]> {
@@ -221,6 +489,16 @@ export const bookingRepository = {
         .toArray();
       const ownerMap = new Map(owners.map((o) => [o.id, o]));
 
+      const bookingIds = bookings.map((b) => b.id);
+      const reviews = await db.mongo.db
+        .collection<{ bookingId: string }>('reviews')
+        .find(
+          { tenantId: actor.tenantId, bookingId: { $in: bookingIds } },
+          { projection: { _id: 0, bookingId: 1 }, session: db.mongo.session }
+        )
+        .toArray();
+      const reviewedBookingIds = new Set(reviews.map((r) => r.bookingId));
+
       return bookings.map((b) => {
         const space = spaceMap.get(b.parkingId);
         const owner = space ? ownerMap.get(space.ownerId) : undefined;
@@ -230,6 +508,7 @@ export const bookingRepository = {
           listingArea: space?.area || '',
           hostName: b.status === 'accepted' ? owner?.name : undefined,
           hostPhone: b.status === 'accepted' ? owner?.phone : undefined,
+          hasReview: reviewedBookingIds.has(b.id),
         };
       });
     }
@@ -240,13 +519,16 @@ export const bookingRepository = {
         listing_area: string;
         owner_name: string;
         owner_phone: string;
+        review_id: string | null;
       }
     >(
       `SELECT b.*, p.title AS listing_title, p.area AS listing_area,
-              u.name AS owner_name, u.phone AS owner_phone
+              u.name AS owner_name, u.phone AS owner_phone,
+              r.id AS review_id
        FROM bookings b
        INNER JOIN parking_spaces p ON p.id = b.parking_id
        INNER JOIN users u ON u.id = p.owner_id
+       LEFT JOIN reviews r ON r.tenant_id = b.tenant_id AND r.booking_id = b.id
        WHERE b.tenant_id = ? AND b.visitor_id = ?
        ORDER BY b.created_at DESC`,
       [actor.tenantId, actor.id]
@@ -259,6 +541,7 @@ export const bookingRepository = {
       listingArea: row.listing_area,
       hostName: row.status === 'accepted' ? row.owner_name : undefined,
       hostPhone: row.status === 'accepted' ? row.owner_phone : undefined,
+      hasReview: Boolean(row.review_id),
     }));
   },
 

@@ -3,11 +3,14 @@
   "private": true,
   "version": "0.0.0",
   "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "dev": "vite --port=3000 --host=0.0.0.0",
     "server": "tsx backend/src/server.ts",
     "seed": "tsx backend/src/db/seedCli.ts",
-    "start": "node -e \"process.env.NODE_ENV='production'; import('tsx/cli')\" backend/src/server.ts",
+    "start": "node ./node_modules/tsx/dist/cli.mjs backend/src/server.ts",
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
@@ -26,6 +29,7 @@
     "mysql2": "^3.26.1",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
+    "tsx": "^4.21.0",
     "vite": "^8.3.0"
   },
   "devDependencies": {
@@ -36,7 +40,6 @@
     "autoprefixer": "^10.4.21",
     "esbuild": "^0.28.0",
     "tailwindcss": "^4.3.3",
-    "tsx": "^4.21.0",
     "typescript": "^7.0.2"
   }
 }

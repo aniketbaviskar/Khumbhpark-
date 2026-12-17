@@ -28,7 +28,7 @@ export function issueCsrfToken(res: Response, cfg: EnvConfig): string {
 
 export function createCsrfMiddleware(cfg: EnvConfig) {
   return (req: Request, _res: Response, next: NextFunction): void => {
-    if (SAFE_METHODS.has(req.method)) {
+    if (SAFE_METHODS.has(req.method) || (req.method === 'POST' && req.path === '/payments/webhook')) {
       next();
       return;
     }

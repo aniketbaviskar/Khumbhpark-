@@ -21,6 +21,7 @@ export function createAuthRoutes(
   router.post('/auth/login', asyncHandler(controller.login));
   router.post('/auth/demo-login', asyncHandler(controller.demoLogin));
   router.post('/auth/logout', requireAuth, asyncHandler(controller.logout));
+  router.post('/auth/logout-all', requireAuth, asyncHandler(controller.logoutAll));
   router.post(
     '/auth/password-reset/request',
     authBurstLimiter,

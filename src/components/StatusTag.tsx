@@ -29,67 +29,67 @@ const STATUS_MAP: Record<
 > = {
   approved: {
     label: 'Approved',
-    classes: 'bg-[#A7F2D2]/60 text-[#003828] border border-[#1D6A51]/25',
+    classes: 'bg-[#ECFDF5] text-[#065F46] border border-[#059669]/25',
     Icon: CheckCircle2,
   },
   accepted: {
     label: 'Accepted',
-    classes: 'bg-[#A7F2D2]/60 text-[#003828] border border-[#1D6A51]/25',
+    classes: 'bg-[#ECFDF5] text-[#065F46] border border-[#059669]/25',
     Icon: CheckCircle2,
   },
   active: {
     label: 'Active',
-    classes: 'bg-[#A7F2D2]/60 text-[#003828] border border-[#1D6A51]/25',
+    classes: 'bg-[#ECFDF5] text-[#065F46] border border-[#059669]/25',
     Icon: CheckCircle2,
   },
   completed: {
     label: 'Completed',
-    classes: 'bg-[#CDE5FF]/70 text-[#001D32] border border-[#005887]/25',
+    classes: 'bg-[#EFF6FF] text-[#1E3A8A] border border-[#1D4ED8]/25',
     Icon: CheckCircle2,
   },
   reviewed: {
     label: 'Reviewed',
-    classes: 'bg-[#CDE5FF]/70 text-[#001D32] border border-[#005887]/25',
+    classes: 'bg-[#EFF6FF] text-[#1E3A8A] border border-[#1D4ED8]/25',
     Icon: CheckCircle2,
   },
   pending: {
     label: 'Pending',
-    classes: 'bg-[#FFE8CC] text-[#5C3000] border border-[#8F4E00]/25',
+    classes: 'bg-[#FFF7ED] text-[#9A3412] border border-[#EA580C]/25',
     Icon: Clock,
   },
   open: {
     label: 'Open',
-    classes: 'bg-[#FFE8CC] text-[#5C3000] border border-[#8F4E00]/25',
+    classes: 'bg-[#FFF7ED] text-[#9A3412] border border-[#EA580C]/25',
     Icon: AlertTriangle,
   },
   paused: {
     label: 'Paused',
-    classes: 'bg-[#EAE8E5] text-[#57423A] border border-[#8A7269]/25',
+    classes: 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]',
     Icon: PauseCircle,
   },
   rejected: {
     label: 'Rejected',
-    classes: 'bg-[#FFDAD6] text-[#410002] border border-[#BA1A1A]/25',
+    classes: 'bg-[#FEF2F2] text-[#7F1D1D] border border-[#DC2626]/25',
     Icon: XCircle,
   },
   suspended: {
     label: 'Suspended',
-    classes: 'bg-[#FFDAD6] text-[#410002] border border-[#BA1A1A]/25',
+    classes: 'bg-[#FEF2F2] text-[#7F1D1D] border border-[#DC2626]/25',
     Icon: Ban,
   },
   cancelled: {
     label: 'Cancelled',
-    classes: 'bg-[#EAE8E5] text-[#57423A] border border-[#8A7269]/25',
+    classes: 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]',
     Icon: XCircle,
   },
   expired: {
     label: 'Expired',
-    classes: 'bg-[#EAE8E5] text-[#57423A] border border-[#8A7269]/25',
+    classes: 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]',
     Icon: Clock,
   },
   closed: {
     label: 'Closed',
-    classes: 'bg-[#EAE8E5] text-[#57423A] border border-[#8A7269]/25',
+    classes: 'bg-[#F1F5F9] text-[#475569] border border-[#CBD5E1]',
     Icon: CheckCircle2,
   },
 };

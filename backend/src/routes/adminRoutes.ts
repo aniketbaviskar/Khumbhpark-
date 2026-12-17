@@ -20,6 +20,15 @@ export function createAdminRoutes(controller: ReturnType<typeof createAdminContr
   router.post('/admin/reports/:id/resolve', asyncHandler(controller.resolveReport));
   router.get('/admin/audit-logs', asyncHandler(controller.listAuditLogs));
   router.get('/admin/exports/:scope', asyncHandler(controller.exportCsv));
+  router.get('/admin/documents', asyncHandler(controller.listDocuments));
+  router.post('/admin/documents/:id/verify', asyncHandler(controller.verifyDocument));
+  router.patch('/admin/listings/:id/capacity', asyncHandler(controller.updateListingCapacity));
+  router.get('/admin/settings', asyncHandler(controller.getSettings));
+  router.put('/admin/settings', asyncHandler(controller.updateSettings));
+  router.get('/admin/payouts', asyncHandler(controller.listPayouts));
+  router.post('/admin/payouts', asyncHandler(controller.createPayout));
+  router.get('/admin/support-messages', asyncHandler(controller.listSupportMessages));
+  router.post('/admin/support-messages/:id/resolve', asyncHandler(controller.resolveSupportMessage));
 
   return router;
 }
