@@ -1,12 +1,15 @@
 import { DatabaseClient } from '../config/database.ts';
+import { logger } from '../config/logger.ts';
 import {
   AbuseReport,
   AuditLogEntry,
   Booking,
   InAppNotification,
+  KumbhEvent,
   ManagedArea,
   ParkingSpace,
   User,
+  VisitorRecord,
 } from '../models/types.ts';
 import { hashPassword } from '../utils/crypto.ts';
 
@@ -449,6 +452,97 @@ function buildNotifications(tenantId: string): InAppNotification[] {
   ];
 }
 
+function buildEvents(tenantId: string): KumbhEvent[] {
+  return [
+    {
+      id: 'evt-shahi-snan-1',
+      tenantId,
+      title: 'Pratham Shahi Snan (First Royal Bath)',
+      category: 'shahi_snan',
+      date: '2027-08-02',
+      startTime: '04:00',
+      endTime: '18:00',
+      locationArea: 'Ramkund',
+      description: 'First sacred Amrit Snan procession along Ramkund and Godavari ghats.',
+      expectedCrowdLevel: 'extreme',
+      parkingAdvisory: 'Private vehicles restricted inside 2 km ring after 05:00 IST. Pre-book Panchavati or Dwarka buffer lots.',
+      status: 'scheduled',
+      createdBy: 'system',
+      createdAt: '2026-12-01T00:00:00+05:30',
+      updatedAt: '2026-12-01T00:00:00+05:30',
+    },
+    {
+      id: 'evt-shahi-snan-2',
+      tenantId,
+      title: 'Dwitiya Shahi Snan (Second Royal Bath)',
+      category: 'shahi_snan',
+      date: '2027-08-14',
+      startTime: '04:00',
+      endTime: '19:00',
+      locationArea: 'Panchavati',
+      description: 'Peak pilgrimage movement across Panchavati, Kalaram, and Ramkund precincts.',
+      expectedCrowdLevel: 'extreme',
+      parkingAdvisory: 'Expect Shahi Snan peak rates and pedestrian-only ghat corridors. Arrive before 06:30 IST.',
+      status: 'scheduled',
+      createdBy: 'system',
+      createdAt: '2026-12-01T00:00:00+05:30',
+      updatedAt: '2026-12-01T00:00:00+05:30',
+    },
+    {
+      id: 'evt-parvani-tapovan',
+      tenantId,
+      title: 'Tapovan & Sadhugram Parvani Gatherings',
+      category: 'parvani',
+      date: '2027-08-22',
+      startTime: '06:00',
+      endTime: '21:00',
+      locationArea: 'Tapovan',
+      description: 'Akhada cultural congregations and evening Godavari Aarti at Tapovan.',
+      expectedCrowdLevel: 'high',
+      parkingAdvisory: 'Two-wheelers and compact cars advised near Tapovan outer driveways.',
+      status: 'scheduled',
+      createdBy: 'system',
+      createdAt: '2026-12-01T00:00:00+05:30',
+      updatedAt: '2026-12-01T00:00:00+05:30',
+    },
+    {
+      id: 'evt-trimbak-snan',
+      tenantId,
+      title: 'Trimbakeshwar Kushavarta Snan Advisory',
+      category: 'advisory',
+      date: '2027-09-05',
+      startTime: '05:00',
+      endTime: '17:00',
+      locationArea: 'Trimbak Road',
+      description: 'Managed park-and-shuttle traffic window along the Nashik–Trimbakeshwar Mahamarg.',
+      expectedCrowdLevel: 'high',
+      parkingAdvisory: 'Reserve satellite parking along Trimbak Road before entering ghat checkpoints.',
+      status: 'scheduled',
+      createdBy: 'system',
+      createdAt: '2026-12-01T00:00:00+05:30',
+      updatedAt: '2026-12-01T00:00:00+05:30',
+    },
+  ];
+}
+
+function buildVisitorsFromUsers(users: User[]): VisitorRecord[] {
+  return users
+    .filter((u) => u.role === 'visitor' && u.status !== 'deleted')
+    .map((u, idx) => ({
+      id: `vis-${idx + 1}`,
+      tenantId: u.tenantId,
+      userId: u.id,
+      name: u.name,
+      email: u.email,
+      phone: u.phone,
+      defaultVehicleNumber: u.defaultVehicleNumber,
+      preferredLanguage: u.preferredLanguage ?? 'en',
+      status: u.status,
+      createdAt: u.createdAt,
+      updatedAt: u.updatedAt ?? u.createdAt,
+    }));
+}
+
 async function seedMongo(
   db: DatabaseClient,
   tenantId: string,
@@ -463,8 +557,23 @@ async function seedMongo(
     );
   }
 
-  const demoPass = options.demoPassword || process.env.SEED_DEMO_PASSWORD || 'Kumbh2027!';
-  const adminPass = options.demoPassword || process.env.SEED_DEMO_PASSWORD || 'Admin2027!';
+  const eventCount = await mdb.collection<KumbhEvent>('events').countDocuments({ tenantId });
+  if (eventCount === 0) {
+    await mdb.collection<KumbhEvent>('events').insertMany(buildEvents(tenantId));
+  }
+
+  const explicitPassword = (options.demoPassword || process.env.SEED_DEMO_PASSWORD || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+  if (isProd && explicitPassword.length < 12) {
+    logger.warn('seed_users_skipped_insecure_or_missing_password', {
+      tenantId,
+      reason: 'Set SEED_DEMO_PASSWORD (12+ chars) if initial seeding of demo/admin users is intended in production.',
+    });
+    return;
+  }
+
+  const demoPass = explicitPassword || 'Kumbh2027!';
+  const adminPass = explicitPassword || 'Admin2027!';
   const visitorHash = hashPassword(demoPass);
   const adminHash = hashPassword(adminPass);
 
@@ -478,10 +587,25 @@ async function seedMongo(
         .collection<User>('users')
         .updateMany({ tenantId, role: 'admin' }, { $set: { passwordHash: adminHash } });
     }
+    const visCount = await mdb.collection<VisitorRecord>('visitors').countDocuments({ tenantId });
+    if (visCount === 0) {
+      const existingVisitors = await mdb
+        .collection<User>('users')
+        .find({ tenantId, role: 'visitor', status: { $ne: 'deleted' } }, { projection: { _id: 0 } })
+        .toArray();
+      if (existingVisitors.length > 0) {
+        await mdb.collection<VisitorRecord>('visitors').insertMany(buildVisitorsFromUsers(existingVisitors));
+      }
+    }
     return;
   }
 
-  await mdb.collection<User>('users').insertMany(buildUsers(tenantId, visitorHash, adminHash));
+  const seededUsers = buildUsers(tenantId, visitorHash, adminHash);
+  await mdb.collection<User>('users').insertMany(seededUsers);
+  const seededVisitors = buildVisitorsFromUsers(seededUsers);
+  if (seededVisitors.length > 0) {
+    await mdb.collection<VisitorRecord>('visitors').insertMany(seededVisitors);
+  }
   await mdb.collection<ParkingSpace>('parking_spaces').insertMany(buildListings(tenantId));
   await mdb.collection<Booking>('bookings').insertMany(buildBookings(tenantId));
   await mdb.collection<AuditLogEntry>('audit_logs').insertMany(buildAudits(tenantId));
@@ -513,13 +637,56 @@ export async function seedDatabaseIfEmpty(
     }
   }
 
+  const existingEvents = await db.queryOne<{ cnt: number }>(
+    'SELECT COUNT(*) AS cnt FROM events WHERE tenant_id = ?',
+    [tenantId]
+  );
+  if ((existingEvents?.cnt ?? 0) === 0) {
+    for (const ev of buildEvents(tenantId)) {
+      await db.execute(
+        `INSERT INTO events (
+          id, tenant_id, title, category, event_date, start_time, end_time,
+          location_area, description, expected_crowd_level, parking_advisory,
+          status, created_by, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          ev.id,
+          ev.tenantId,
+          ev.title,
+          ev.category,
+          ev.date,
+          ev.startTime,
+          ev.endTime,
+          ev.locationArea,
+          ev.description,
+          ev.expectedCrowdLevel,
+          ev.parkingAdvisory,
+          ev.status,
+          ev.createdBy,
+          ev.createdAt,
+          ev.updatedAt,
+        ]
+      );
+    }
+  }
+
   const existingUser = await db.queryOne<{ cnt: number }>(
     'SELECT COUNT(*) AS cnt FROM users WHERE tenant_id = ?',
     [tenantId]
   );
 
-  const demoPass = options.demoPassword || process.env.SEED_DEMO_PASSWORD || 'Kumbh2027!';
-  const adminPass = options.demoPassword || process.env.SEED_DEMO_PASSWORD || 'Admin2027!';
+  const explicitPassword = (options.demoPassword || process.env.SEED_DEMO_PASSWORD || '').trim();
+  const isProd = process.env.NODE_ENV === 'production';
+  if (isProd && explicitPassword.length < 12) {
+    logger.warn('seed_users_skipped_insecure_or_missing_password', {
+      tenantId,
+      reason: 'Set SEED_DEMO_PASSWORD (12+ chars) if initial seeding of demo/admin users is intended in production.',
+    });
+    return;
+  }
+
+  const demoPass = explicitPassword || 'Kumbh2027!';
+  const adminPass = explicitPassword || 'Admin2027!';
   const visitorHash = hashPassword(demoPass);
   const adminHash = hashPassword(adminPass);
 
@@ -534,10 +701,51 @@ export async function seedDatabaseIfEmpty(
         [adminHash, tenantId]
       );
     }
+    const existingVisitors = await db.queryOne<{ cnt: number }>(
+      'SELECT COUNT(*) AS cnt FROM visitors WHERE tenant_id = ?',
+      [tenantId]
+    );
+    if ((existingVisitors?.cnt ?? 0) === 0) {
+      const visitorUsers = await db.query<{
+        id: string;
+        tenant_id: string;
+        name: string;
+        email: string;
+        phone: string;
+        default_vehicle_number: string | null;
+        preferred_language: 'en' | 'mr' | 'hi';
+        status: 'active' | 'suspended' | 'deleted';
+        created_at: string;
+      }>("SELECT * FROM users WHERE tenant_id = ? AND role = 'visitor' AND status != 'deleted'", [
+        tenantId,
+      ]);
+      for (const [idx, u] of visitorUsers.entries()) {
+        await db.execute(
+          `INSERT INTO visitors (
+            id, tenant_id, user_id, name, email, phone, default_vehicle_number,
+            preferred_language, status, created_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          [
+            `vis-${idx + 1}`,
+            u.tenant_id,
+            u.id,
+            u.name,
+            u.email.toLowerCase(),
+            u.phone,
+            u.default_vehicle_number ?? null,
+            u.preferred_language ?? 'en',
+            u.status,
+            u.created_at,
+            u.created_at,
+          ]
+        );
+      }
+    }
     return;
   }
 
-  for (const u of buildUsers(tenantId, visitorHash, adminHash)) {
+  const seededUsers = buildUsers(tenantId, visitorHash, adminHash);
+  for (const u of seededUsers) {
     await db.execute(
       `INSERT INTO users (id, tenant_id, name, email, phone, password_hash, role, status, default_vehicle_number, created_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -552,6 +760,27 @@ export async function seedDatabaseIfEmpty(
         u.status,
         u.defaultVehicleNumber ?? null,
         u.createdAt,
+      ]
+    );
+  }
+  for (const v of buildVisitorsFromUsers(seededUsers)) {
+    await db.execute(
+      `INSERT INTO visitors (
+        id, tenant_id, user_id, name, email, phone, default_vehicle_number,
+        preferred_language, status, created_at, updated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        v.id,
+        v.tenantId,
+        v.userId,
+        v.name,
+        v.email.toLowerCase(),
+        v.phone,
+        v.defaultVehicleNumber ?? null,
+        v.preferredLanguage ?? 'en',
+        v.status,
+        v.createdAt,
+        v.updatedAt,
       ]
     );
   }

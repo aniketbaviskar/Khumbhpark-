@@ -3,7 +3,7 @@ import { Bell, CheckCircle2, CreditCard, ExternalLink, Info, LogOut, Star, Trash
 import { AppRoute } from '../components/Layout';
 import { StatusTag } from '../components/StatusTag';
 import { useKumbhPark } from '../services/kumbhparkStore';
-import { PreferredLanguage } from '../types';
+import { FeedbackCategory, PreferredLanguage } from '../types';
 import {
   formatDateIST,
   formatINR,
@@ -32,6 +32,7 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
     logoutAll,
     requestAccountDeletion,
     markNotificationsRead,
+    submitFeedback,
   } = useKumbhPark();
 
   const [activeTab, setActiveTab] = useState<'bookings' | 'profile'>('bookings');
@@ -55,6 +56,12 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [savingProfile, setSavingProfile] = useState(false);
   const [profileMsg, setProfileMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [fbCategory, setFbCategory] = useState<FeedbackCategory>('general');
+  const [fbRating, setFbRating] = useState(5);
+  const [fbSubject, setFbSubject] = useState('');
+  const [fbMessage, setFbMessage] = useState('');
+  const [fbSubmitting, setFbSubmitting] = useState(false);
+  const [fbStatusMsg, setFbStatusMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
     if (!currentUser) return;
@@ -633,40 +640,131 @@ export const VisitorDashboardPage: React.FC<VisitorDashboardPageProps> = ({
             </div>
           </form>
 
-          <div className="lg:col-span-5 bg-[#F8FAFC] rounded-2xl border border-[#E2E8F0] p-6 flex flex-col gap-3">
-            <h3 className="font-display text-lg font-bold text-[#0F172A]">
-              Account deletion request
-            </h3>
-            <p className="text-xs text-[#475569] leading-relaxed">
-              Per our data-retention policy, deleting your account anonymises your personal details. Deletion is blocked while you hold active accepted future bookings.
-            </p>
-            {confirmDelete ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleDeleteAccount}
-                  className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+          <div className="lg:col-span-5 flex flex-col gap-5">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (fbSubmitting) return;
+                setFbSubmitting(true);
+                setFbStatusMsg(null);
+                const res = await submitFeedback({
+                  category: fbCategory,
+                  rating: fbRating,
+                  subject: fbSubject,
+                  message: fbMessage,
+                });
+                setFbStatusMsg({ ok: res.ok, text: res.message });
+                if (res.ok) {
+                  setFbSubject('');
+                  setFbMessage('');
+                }
+                setFbSubmitting(false);
+              }}
+              className="bg-white rounded-2xl border border-[#E2E8F0] p-6 flex flex-col gap-3"
+            >
+              <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                Share platform feedback
+              </h3>
+              {fbStatusMsg && (
+                <div
+                  role="status"
+                  className={`rounded-xl p-2.5 text-xs font-medium border ${
+                    fbStatusMsg.ok
+                      ? 'bg-[#ECFDF5] text-[#065F46] border-[#059669]/20'
+                      : 'bg-[#FEF2F2] text-[#7F1D1D] border-[#DC2626]/20'
+                  }`}
                 >
-                  Confirm permanent deletion
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setConfirmDelete(false)}
-                  className="min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A]"
+                  {fbStatusMsg.text}
+                </div>
+              )}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  aria-label="Feedback category"
+                  value={fbCategory}
+                  onChange={(e) => setFbCategory(e.target.value as FeedbackCategory)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs text-[#0F172A]"
                 >
-                  Cancel
-                </button>
+                  <option value="general">General</option>
+                  <option value="parking_experience">Parking experience</option>
+                  <option value="app_ux">App &amp; Booking UX</option>
+                  <option value="safety">Safety &amp; Traffic</option>
+                  <option value="bug_report">Bug report</option>
+                </select>
+                <select
+                  aria-label="Experience rating"
+                  value={fbRating}
+                  onChange={(e) => setFbRating(Number(e.target.value))}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs text-[#0F172A]"
+                >
+                  {[5, 4, 3, 2, 1].map((n) => (
+                    <option key={n} value={n}>
+                      {n} ★ Rating
+                    </option>
+                  ))}
+                </select>
               </div>
-            ) : (
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={fbSubject}
+                onChange={(e) => setFbSubject(e.target.value)}
+                placeholder="Subject (e.g. Panchavati signage)"
+                className="w-full min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs text-[#0F172A]"
+              />
+              <textarea
+                rows={3}
+                required
+                minLength={10}
+                value={fbMessage}
+                onChange={(e) => setFbMessage(e.target.value)}
+                placeholder="Tell us what worked well or what we can improve..."
+                className="w-full px-3 py-2 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs text-[#0F172A]"
+              />
               <button
-                type="button"
-                onClick={() => setConfirmDelete(true)}
-                className="self-start inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[#FEF2F2] text-[#7F1D1D] border border-[#FECACA] hover:bg-[#DC2626] hover:text-white transition-colors text-xs font-semibold"
+                type="submit"
+                disabled={fbSubmitting}
+                className="self-start min-h-[40px] px-4 rounded-xl bg-[#059669] text-white text-xs font-semibold hover:bg-[#047857] disabled:opacity-50"
               >
-                <Trash2 className="w-4 h-4" aria-hidden="true" />
-                Request account deletion
+                {fbSubmitting ? 'Sending...' : 'Submit feedback'}
               </button>
-            )}
+            </form>
+
+            <div className="bg-[#F8FAFC] rounded-2xl border border-[#E2E8F0] p-6 flex flex-col gap-3">
+              <h3 className="font-display text-lg font-bold text-[#0F172A]">
+                Account deletion request
+              </h3>
+              <p className="text-xs text-[#475569] leading-relaxed">
+                Per our data-retention policy, deleting your account anonymises your personal details. Deletion is blocked while you hold active accepted future bookings.
+              </p>
+              {confirmDelete ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleDeleteAccount}
+                    className="inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[#DC2626] text-white text-xs font-semibold"
+                  >
+                    Confirm permanent deletion
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmDelete(false)}
+                    className="min-h-[40px] px-3 rounded-xl border border-[#CBD5E1] bg-white text-xs font-semibold text-[#0F172A]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmDelete(true)}
+                  className="self-start inline-flex items-center gap-2 min-h-[40px] px-4 rounded-xl bg-[#FEF2F2] text-[#7F1D1D] border border-[#FECACA] hover:bg-[#DC2626] hover:text-white transition-colors text-xs font-semibold"
+                >
+                  <Trash2 className="w-4 h-4" aria-hidden="true" />
+                  Request account deletion
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}

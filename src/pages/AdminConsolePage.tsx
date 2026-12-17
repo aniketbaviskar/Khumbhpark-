@@ -12,10 +12,14 @@ import { StatusTag } from '../components/StatusTag';
 import { kumbhparkApi } from '../services/apiClient';
 import { useKumbhPark } from '../services/kumbhparkStore';
 import {
+  CrowdLevel,
+  EventCategory,
+  FeedbackEntry,
   OwnerPayout,
   ParkingDocument,
   PlatformSettings,
   SupportMessage,
+  VisitorRecord,
 } from '../types';
 import {
   formatDateIST,
@@ -35,6 +39,7 @@ type AdminTab =
   | 'bookings'
   | 'reports'
   | 'support'
+  | 'events'
   | 'finance'
   | 'audit';
 
@@ -47,6 +52,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     auditLogs,
     reports,
     areas,
+    events,
     moderateListing,
     toggleSuspendListing,
     updateListingCapacity,
@@ -55,6 +61,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     adminOverrideBooking,
     resolveReport,
     refreshAuditLogs,
+    refreshEvents,
   } = useKumbhPark();
 
   const [activeTab, setActiveTab] = useState<AdminTab>('pending');
@@ -69,6 +76,17 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
   // Extended admin state from backend
   const [documents, setDocuments] = useState<ParkingDocument[]>([]);
   const [supportMessages, setSupportMessages] = useState<SupportMessage[]>([]);
+  const [visitorRecords, setVisitorRecords] = useState<VisitorRecord[]>([]);
+  const [feedbackEntries, setFeedbackEntries] = useState<FeedbackEntry[]>([]);
+  const [eventTitle, setEventTitle] = useState('');
+  const [eventCategory, setEventCategory] = useState<EventCategory>('shahi_snan');
+  const [eventDate, setEventDate] = useState('2027-08-29');
+  const [eventStartTime, setEventStartTime] = useState('05:00');
+  const [eventEndTime, setEventEndTime] = useState('17:00');
+  const [eventArea, setEventArea] = useState('Panchavati');
+  const [eventCrowd, setEventCrowd] = useState<CrowdLevel>('high');
+  const [eventAdvisory, setEventAdvisory] = useState('');
+  const [eventDesc, setEventDesc] = useState('');
   const [payouts, setPayouts] = useState<OwnerPayout[]>([]);
   const [financials, setFinancials] = useState<{
     gmvInr: number;
@@ -92,12 +110,14 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
   const [statusFilter, setStatusFilter] = useState('all');
 
   const loadExtendedAdminData = useCallback(async () => {
-    const [ovRes, docRes, supRes, setRes, payRes] = await Promise.all([
+    const [ovRes, docRes, supRes, setRes, payRes, visRes, fbRes] = await Promise.all([
       kumbhparkApi.adminOverview(),
       kumbhparkApi.adminListDocuments(),
       kumbhparkApi.adminListSupportMessages(),
       kumbhparkApi.adminGetSettings(),
       kumbhparkApi.adminListPayouts(),
+      kumbhparkApi.adminListVisitors(),
+      kumbhparkApi.adminListFeedback(),
     ]);
     if (ovRes.body.success && ovRes.body.data?.financials) {
       setFinancials(ovRes.body.data.financials);
@@ -118,6 +138,12 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
     }
     if (payRes.body.success && payRes.body.data) {
       setPayouts(payRes.body.data.payouts);
+    }
+    if (visRes.body.success && visRes.body.data) {
+      setVisitorRecords(visRes.body.data.visitors);
+    }
+    if (fbRes.body.success && fbRes.body.data) {
+      setFeedbackEntries(fbRes.body.data.feedback);
     }
   }, []);
 
@@ -403,6 +429,7 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
             { id: 'bookings', label: 'Bookings' },
             { id: 'reports', label: `Abuse (${openReportsCount})` },
             { id: 'support', label: `Support (${openSupportCount})` },
+            { id: 'events', label: `Events & Feedback (${events.length})` },
             { id: 'finance', label: 'Finance & Settings' },
             { id: 'audit', label: 'Reports & Audit' },
           ] as Array<{ id: AdminTab; label: string }>
@@ -1082,6 +1109,229 @@ export const AdminConsolePage: React.FC<AdminConsolePageProps> = ({ onNavigate }
             ))
           )}
         </section>
+      )}
+
+      {/* TAB 6B: Events, Feedback & Visitors Directory */}
+      {activeTab === 'events' && (
+        <div className="flex flex-col gap-6">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+            <form
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const { body } = await kumbhparkApi.createEvent({
+                  title: eventTitle,
+                  category: eventCategory,
+                  date: eventDate,
+                  startTime: eventStartTime,
+                  endTime: eventEndTime,
+                  locationArea: eventArea,
+                  description: eventDesc,
+                  expectedCrowdLevel: eventCrowd,
+                  parkingAdvisory: eventAdvisory,
+                });
+                setFeedback({ ok: body.success, text: body.message || 'Event created.' });
+                if (body.success) {
+                  setEventTitle('');
+                  setEventDesc('');
+                  setEventAdvisory('');
+                  await refreshEvents();
+                  await refreshAuditLogs();
+                }
+              }}
+              className="lg:col-span-5 bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col gap-3"
+            >
+              <h2 className="font-display text-base font-bold text-[#0F172A]">
+                Create Kumbh Mela Event
+              </h2>
+              <input
+                type="text"
+                required
+                minLength={3}
+                value={eventTitle}
+                onChange={(e) => setEventTitle(e.target.value)}
+                placeholder="Event title (e.g. Kartik Snan Advisory)"
+                className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <select
+                  aria-label="Event category"
+                  value={eventCategory}
+                  onChange={(e) => setEventCategory(e.target.value as EventCategory)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                >
+                  <option value="shahi_snan">Shahi Snan</option>
+                  <option value="parvani">Parvani</option>
+                  <option value="procession">Procession</option>
+                  <option value="advisory">Traffic Advisory</option>
+                </select>
+                <select
+                  aria-label="Crowd level"
+                  value={eventCrowd}
+                  onChange={(e) => setEventCrowd(e.target.value as CrowdLevel)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                >
+                  <option value="moderate">Moderate crowd</option>
+                  <option value="high">High crowd</option>
+                  <option value="extreme">Extreme crowd</option>
+                </select>
+                <input
+                  type="date"
+                  required
+                  value={eventDate}
+                  onChange={(e) => setEventDate(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                />
+                <input
+                  type="text"
+                  required
+                  value={eventArea}
+                  onChange={(e) => setEventArea(e.target.value)}
+                  placeholder="Area (e.g. Panchavati)"
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                />
+                <input
+                  type="time"
+                  required
+                  value={eventStartTime}
+                  onChange={(e) => setEventStartTime(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                />
+                <input
+                  type="time"
+                  required
+                  value={eventEndTime}
+                  onChange={(e) => setEventEndTime(e.target.value)}
+                  className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+                />
+              </div>
+              <input
+                type="text"
+                required
+                minLength={5}
+                value={eventDesc}
+                onChange={(e) => setEventDesc(e.target.value)}
+                placeholder="Event summary"
+                className="min-h-[40px] px-3 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+              />
+              <textarea
+                rows={2}
+                required
+                minLength={5}
+                value={eventAdvisory}
+                onChange={(e) => setEventAdvisory(e.target.value)}
+                placeholder="Parking & traffic advisory note..."
+                className="px-3 py-2 rounded-xl bg-[#F8FAFC] border border-[#CBD5E1] text-xs"
+              />
+              <button
+                type="submit"
+                className="self-start min-h-[40px] px-4 rounded-xl bg-[#059669] text-white text-xs font-semibold"
+              >
+                Publish Event
+              </button>
+            </form>
+
+            <div className="lg:col-span-7 flex flex-col gap-3">
+              {events.map((ev) => (
+                <article
+                  key={ev.id}
+                  className="bg-white rounded-2xl border border-[#E2E8F0] p-4 flex flex-col gap-2"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h3 className="font-display text-sm font-bold text-[#0F172A]">{ev.title}</h3>
+                      <p className="text-xs text-[#475569]">
+                        {ev.date} · {ev.startTime}–{ev.endTime} · {ev.locationArea} ({ev.expectedCrowdLevel})
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#F8FAFC] border border-[#E2E8F0]">
+                        {ev.status}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const { body } = await kumbhparkApi.deleteEvent(ev.id);
+                          setFeedback({ ok: body.success, text: body.message || 'Event deleted.' });
+                          if (body.success) await refreshEvents();
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-[#FEF2F2] text-[#7F1D1D] text-[11px] font-semibold"
+                      >
+                        Delete
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-xs text-[#475569]">{ev.parkingAdvisory}</p>
+                </article>
+              ))}
+            </div>
+          </div>
+
+          <section className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col gap-3">
+              <h2 className="font-display text-base font-bold text-[#0F172A]">
+                User Feedback ({feedbackEntries.length})
+              </h2>
+              {feedbackEntries.length === 0 ? (
+                <p className="text-xs text-[#64748B]">No feedback submitted yet.</p>
+              ) : (
+                feedbackEntries.map((fb) => (
+                  <article key={fb.id} className="rounded-xl bg-[#F8FAFC] border border-[#E2E8F0] p-3 flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold text-[#0F172A]">
+                        {fb.subject} ({fb.rating}★)
+                      </span>
+                      <span className="text-[11px] font-semibold text-[#059669]">{fb.status}</span>
+                    </div>
+                    <p className="text-xs text-[#475569]">{fb.message}</p>
+                    <p className="text-[11px] text-[#64748B]">
+                      {fb.authorName} ({fb.role}) · {fb.category}
+                    </p>
+                    {fb.status !== 'resolved' && (
+                      <div className="flex gap-2 mt-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const { body } = await kumbhparkApi.adminUpdateFeedback(fb.id, 'resolved');
+                            setFeedback({ ok: body.success, text: body.message || 'Feedback resolved.' });
+                            if (body.success) await loadExtendedAdminData();
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-[#059669] text-white text-[11px] font-semibold"
+                        >
+                          Mark Resolved
+                        </button>
+                      </div>
+                    )}
+                  </article>
+                ))
+              )}
+            </div>
+
+            <div className="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col gap-3">
+              <h2 className="font-display text-base font-bold text-[#0F172A]">
+                Registered Visitors Collection ({visitorRecords.length})
+              </h2>
+              {visitorRecords.length === 0 ? (
+                <p className="text-xs text-[#64748B]">No visitor records yet.</p>
+              ) : (
+                <div className="divide-y divide-[#E2E8F0]">
+                  {visitorRecords.map((v) => (
+                    <div key={v.id} className="py-2 flex items-center justify-between gap-2 text-xs">
+                      <div>
+                        <div className="font-semibold text-[#0F172A]">{v.name}</div>
+                        <div className="text-[11px] text-[#64748B]">
+                          {v.email} · {v.defaultVehicleNumber || 'No default vehicle'}
+                        </div>
+                      </div>
+                      <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-[#ECFDF5] text-[#065F46]">
+                        {v.status}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </section>
+        </div>
       )}
 
       {/* TAB 7: Finance, Payouts & Platform Settings */}

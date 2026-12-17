@@ -273,7 +273,11 @@ export const bookingRepository = {
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<Booking>('bookings')
-        .updateOne({ tenantId, id: bookingId }, { $set: { paymentStatus } }, { session: db.mongo.session });
+        .updateOne(
+          { tenantId, id: bookingId },
+          { $set: { paymentStatus, updatedAt: new Date().toISOString() } },
+          { session: db.mongo.session }
+        );
       return this.findById(db, tenantId, bookingId);
     }
     await db.execute(
@@ -285,11 +289,10 @@ export const bookingRepository = {
 
   async create(db: DbExecutor, actor: Actor, booking: Booking): Promise<Booking> {
     if (db.client === 'mongodb' && db.mongo) {
-      const doc: Booking = { ...booking, tenantId: actor.tenantId, visitorId: actor.id };
       await db.mongo.db
         .collection<Booking>('bookings')
-        .insertOne({ ...doc }, { session: db.mongo.session });
-      return doc;
+        .insertOne({ ...booking, tenantId: actor.tenantId, visitorId: actor.id, updatedAt: booking.updatedAt ?? booking.createdAt }, { session: db.mongo.session });
+      return { ...booking, tenantId: actor.tenantId, visitorId: actor.id, updatedAt: booking.updatedAt ?? booking.createdAt };
     }
 
     await db.execute(
@@ -354,6 +357,7 @@ export const bookingRepository = {
             estimatedAmountInr,
             pricingSnapshot,
             extendedCount,
+            updatedAt: new Date().toISOString(),
             ...(commissionInr !== undefined ? { commissionInr } : {}),
             ...(netOwnerInr !== undefined ? { netOwnerInr } : {}),
           },
@@ -392,7 +396,7 @@ export const bookingRepository = {
           status: 'pending',
           holdExpiresAt: { $lt: nowIso },
         },
-        { $set: { status: 'expired', decisionReason: 'Booking hold expired.' } },
+        { $set: { status: 'expired', decisionReason: 'Booking hold expired.', updatedAt: nowIso } },
         { session: db.mongo.session }
       );
       return res.modifiedCount;
@@ -415,7 +419,11 @@ export const bookingRepository = {
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<Booking>('bookings')
-        .updateOne({ tenantId, id: bookingId }, { $set: { checkedInAt } }, { session: db.mongo.session });
+        .updateOne(
+          { tenantId, id: bookingId },
+          { $set: { checkedInAt, updatedAt: checkedInAt } },
+          { session: db.mongo.session }
+        );
       return this.findById(db, tenantId, bookingId);
     }
     await db.execute(
@@ -442,6 +450,7 @@ export const bookingRepository = {
             checkedOutAt,
             commissionInr,
             netOwnerInr,
+            updatedAt: checkedOutAt,
           },
         },
         { session: db.mongo.session }
@@ -623,7 +632,7 @@ export const bookingRepository = {
   ): Promise<Booking | null> {
     const now = new Date().toISOString();
     if (db.client === 'mongodb' && db.mongo) {
-      const setObj: Record<string, unknown> = { status, decidedAt: now };
+      const setObj: Record<string, unknown> = { status, decidedAt: now, updatedAt: now };
       const unsetObj: Record<string, ''> = {};
       if (decisionReason !== undefined) setObj.decisionReason = decisionReason;
       else unsetObj.decisionReason = '';

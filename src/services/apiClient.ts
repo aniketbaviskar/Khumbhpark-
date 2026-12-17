@@ -2,7 +2,9 @@ import {
   AbuseReport,
   AuditLogEntry,
   Booking,
+  FeedbackEntry,
   InAppNotification,
+  KumbhEvent,
   ListingAvailabilitySchedule,
   ListingFacilities,
   ListingPricingConfig,
@@ -23,6 +25,7 @@ import {
   User,
   VehicleCategory,
   VehicleType,
+  VisitorRecord,
 } from '../types';
 
 export interface ApiResponse<T = unknown> {
@@ -410,4 +413,56 @@ export const kumbhparkApi = {
       status,
       note,
     }),
+
+  // Visitors collection
+  getMyVisitorProfile: () => apiRequest<{ visitor: VisitorRecord }>('GET', '/visitors/me'),
+  updateMyVisitorProfile: (input: {
+    name: string;
+    phone: string;
+    defaultVehicleNumber?: string;
+    preferredLanguage?: PreferredLanguage;
+  }) => apiRequest<{ visitor: VisitorRecord }>('PATCH', '/visitors/me', input),
+  adminListVisitors: (params?: URLSearchParams) =>
+    apiRequest<{ visitors: VisitorRecord[] }>(
+      'GET',
+      `/visitors${params ? `?${params.toString()}` : ''}`
+    ),
+  adminUpdateVisitorStatus: (id: string, status: 'active' | 'suspended', reason: string) =>
+    apiRequest<{ visitor: VisitorRecord }>('PATCH', `/visitors/${id}/status`, { status, reason }),
+
+  // Events collection
+  listEvents: (params?: URLSearchParams) =>
+    apiRequest<{ events: KumbhEvent[] }>(
+      'GET',
+      `/events${params ? `?${params.toString()}` : ''}`
+    ),
+  createEvent: (input: {
+    title: string;
+    category: KumbhEvent['category'];
+    date: string;
+    startTime: string;
+    endTime: string;
+    locationArea: string;
+    description: string;
+    expectedCrowdLevel: KumbhEvent['expectedCrowdLevel'];
+    parkingAdvisory: string;
+    status?: KumbhEvent['status'];
+  }) => apiRequest<{ event: KumbhEvent }>('POST', '/events', input),
+  updateEvent: (id: string, patch: Partial<KumbhEvent>) =>
+    apiRequest<{ event: KumbhEvent }>('PATCH', `/events/${id}`, patch),
+  deleteEvent: (id: string) => apiRequest('DELETE', `/events/${id}`),
+
+  // Feedback collection
+  submitFeedback: (input: {
+    category: FeedbackEntry['category'];
+    rating: number;
+    subject: string;
+    message: string;
+    bookingRef?: string;
+  }) => apiRequest<{ feedback: FeedbackEntry }>('POST', '/feedback', input),
+  listMyFeedback: () => apiRequest<{ feedback: FeedbackEntry[] }>('GET', '/feedback/me'),
+  adminListFeedback: () => apiRequest<{ feedback: FeedbackEntry[] }>('GET', '/feedback'),
+  adminUpdateFeedback: (id: string, status: FeedbackEntry['status'], adminNote?: string) =>
+    apiRequest<{ feedback: FeedbackEntry }>('PATCH', `/feedback/${id}`, { status, adminNote }),
+  deleteFeedback: (id: string) => apiRequest('DELETE', `/feedback/${id}`),
 };

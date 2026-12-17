@@ -109,11 +109,18 @@ export const userRepository = {
   },
 
   async create(db: DbExecutor, user: User): Promise<User> {
+    const nowIso = user.createdAt || new Date().toISOString();
+    const record: User = {
+      ...user,
+      email: user.email.toLowerCase(),
+      createdAt: nowIso,
+      updatedAt: user.updatedAt ?? nowIso,
+    };
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<User>('users')
-        .insertOne({ ...user, email: user.email.toLowerCase() }, { session: db.mongo.session });
-      return user;
+        .insertOne(record, { session: db.mongo.session });
+      return record;
     }
 
     await db.execute(
@@ -145,6 +152,7 @@ export const userRepository = {
       const setPayload: Partial<User> = {
         name: input.name,
         phone: input.phone,
+        updatedAt: new Date().toISOString(),
       };
       if (input.defaultVehicleNumber !== undefined) {
         setPayload.defaultVehicleNumber = input.defaultVehicleNumber;
@@ -232,6 +240,7 @@ export const userRepository = {
               email: `deleted_${actor.id}@anonymised.local`,
               phone: '0000000000',
               status: 'deleted',
+              updatedAt: new Date().toISOString(),
             },
             $unset: { defaultVehicleNumber: '' },
           },
@@ -297,7 +306,11 @@ export const userRepository = {
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<User>('users')
-        .updateOne({ tenantId, id: userId }, { $set: { status } }, { session: db.mongo.session });
+        .updateOne(
+          { tenantId, id: userId },
+          { $set: { status, updatedAt: new Date().toISOString() } },
+          { session: db.mongo.session }
+        );
       return this.findById(db, tenantId, userId);
     }
 
@@ -320,7 +333,7 @@ export const userRepository = {
         .collection<User>('users')
         .updateOne(
           { tenantId, id: userId },
-          { $set: { role }, $inc: { sessionVersion: 1 } },
+          { $set: { role, updatedAt: new Date().toISOString() }, $inc: { sessionVersion: 1 } },
           { session: db.mongo.session }
         );
       return this.findById(db, tenantId, userId);

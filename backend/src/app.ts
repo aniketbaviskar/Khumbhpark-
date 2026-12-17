@@ -14,12 +14,16 @@ import { createPaymentController } from './controllers/paymentController.ts';
 import { createReportController } from './controllers/reportController.ts';
 import { createSearchController } from './controllers/searchController.ts';
 import { createSupportController } from './controllers/supportController.ts';
+import { createVisitorController } from './controllers/visitorController.ts';
+import { createEventController } from './controllers/eventController.ts';
+import { createFeedbackController } from './controllers/feedbackController.ts';
 import { EmailQueue } from './integrations/emailQueue.ts';
 import { createSessionMiddleware } from './middlewares/auth.ts';
 import { createCsrfMiddleware } from './middlewares/csrf.ts';
 import { createErrorHandler } from './middlewares/errorHandler.ts';
 import { createIpRateLimiter } from './middlewares/rateLimit.ts';
 import { requestContext } from './middlewares/requestContext.ts';
+import { sanitizeMongoRequest } from './middlewares/sanitize.ts';
 import { createSecurityHeaders } from './middlewares/securityHeaders.ts';
 import { createAdminRoutes } from './routes/adminRoutes.ts';
 import { createAuthRoutes } from './routes/authRoutes.ts';
@@ -30,10 +34,15 @@ import { createPaymentRoutes } from './routes/paymentRoutes.ts';
 import { createReportRoutes } from './routes/reportRoutes.ts';
 import { createSearchRoutes } from './routes/searchRoutes.ts';
 import { createSupportRoutes } from './routes/supportRoutes.ts';
+import { createVisitorRoutes } from './routes/visitorRoutes.ts';
+import { createEventRoutes } from './routes/eventRoutes.ts';
+import { createFeedbackRoutes } from './routes/feedbackRoutes.ts';
 import { AdminService } from './services/adminService.ts';
 import { AuditService } from './services/auditService.ts';
 import { AuthService } from './services/authService.ts';
 import { BookingService } from './services/bookingService.ts';
+import { EventService } from './services/eventService.ts';
+import { FeedbackService } from './services/feedbackService.ts';
 import { ListingService } from './services/listingService.ts';
 import { MediaService } from './services/mediaService.ts';
 import { NotificationService } from './services/notificationService.ts';
@@ -42,6 +51,7 @@ import { ReportService } from './services/reportService.ts';
 import { ReviewService } from './services/reviewService.ts';
 import { SearchService } from './services/searchService.ts';
 import { SupportService } from './services/supportService.ts';
+import { VisitorService } from './services/visitorService.ts';
 import { AppError } from './utils/appError.ts';
 import { asyncHandler } from './utils/asyncHandler.ts';
 
@@ -75,6 +85,7 @@ export function createApp({ db, cfg, getDbStatus }: AppDependencies): AppInstanc
       },
     })
   );
+  app.use(sanitizeMongoRequest);
 
   // 3. General API burst rate limiter
   const apiRateLimiter = createIpRateLimiter({
@@ -96,6 +107,9 @@ export function createApp({ db, cfg, getDbStatus }: AppDependencies): AppInstanc
   const paymentService = new PaymentService(db, cfg, auditService, notificationService);
   const reviewService = new ReviewService(db, auditService);
   const supportService = new SupportService(db, auditService);
+  const visitorService = new VisitorService(db, auditService);
+  const eventService = new EventService(db, auditService);
+  const feedbackService = new FeedbackService(db, auditService);
 
   // Controllers
   const healthController = createHealthController(db, getDbStatus);
@@ -113,6 +127,9 @@ export function createApp({ db, cfg, getDbStatus }: AppDependencies): AppInstanc
   const reportController = createReportController(reportService);
   const paymentController = createPaymentController(paymentService);
   const supportController = createSupportController(supportService, reviewService);
+  const visitorController = createVisitorController(visitorService, cfg);
+  const eventController = createEventController(eventService);
+  const feedbackController = createFeedbackController(feedbackService);
 
   // Root & legacy health aliases for Render / uptime probes
   app.get('/health', asyncHandler(healthController.check));
@@ -134,6 +151,9 @@ export function createApp({ db, cfg, getDbStatus }: AppDependencies): AppInstanc
   api.use(createReportRoutes(reportController));
   api.use(createPaymentRoutes(paymentController));
   api.use(createSupportRoutes(supportController));
+  api.use(createVisitorRoutes(visitorController));
+  api.use(createEventRoutes(eventController));
+  api.use(createFeedbackRoutes(feedbackController));
 
   api.use((_req, _res, next) => {
     next(AppError.notFound('API endpoint not found.'));

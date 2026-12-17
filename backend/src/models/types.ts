@@ -55,6 +55,21 @@ export interface User {
   sessionVersion?: number;
   lastLoginAt?: string;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export interface VisitorRecord {
+  id: string;
+  tenantId: string;
+  userId: string;
+  name: string;
+  email: string;
+  phone: string;
+  defaultVehicleNumber?: string;
+  preferredLanguage?: PreferredLanguage;
+  status: UserStatus;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export type WorkflowStage =
@@ -294,6 +309,7 @@ export interface Booking {
   pricingSnapshot?: PricingSnapshot;
   extendedCount?: number;
   createdAt: string;
+  updatedAt?: string;
   decidedAt?: string;
 }
 
@@ -337,6 +353,51 @@ export interface InAppNotification {
   variant: 'info' | 'success' | 'warning' | 'error';
   read: boolean;
   createdAt: string;
+  updatedAt?: string;
+}
+
+export type EventCategory = 'shahi_snan' | 'parvani' | 'procession' | 'advisory';
+export type EventStatus = 'scheduled' | 'active' | 'completed' | 'cancelled';
+export type CrowdLevel = 'moderate' | 'high' | 'extreme';
+
+export interface KumbhEvent {
+  id: string;
+  tenantId: string;
+  title: string;
+  category: EventCategory;
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  locationArea: string;
+  description: string;
+  expectedCrowdLevel: CrowdLevel;
+  parkingAdvisory: string;
+  status: EventStatus;
+  createdBy: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export type FeedbackCategory = 'general' | 'parking_experience' | 'app_ux' | 'safety' | 'bug_report';
+export type FeedbackStatus = 'new' | 'reviewed' | 'resolved';
+
+export interface FeedbackEntry {
+  id: string;
+  tenantId: string;
+  userId: string;
+  authorName: string;
+  authorEmail: string;
+  role: UserRole;
+  category: FeedbackCategory;
+  rating: number;
+  subject: string;
+  message: string;
+  bookingRef?: string;
+  status: FeedbackStatus;
+  adminNote?: string;
+  reviewedBy?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface ManagedArea {

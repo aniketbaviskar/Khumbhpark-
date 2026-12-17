@@ -287,3 +287,65 @@ CREATE TABLE IF NOT EXISTS support_messages (
 );
 
 CREATE INDEX IF NOT EXISTS idx_support_messages_status ON support_messages (tenant_id, status, created_at);
+
+CREATE TABLE IF NOT EXISTS visitors (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  name TEXT NOT NULL,
+  email TEXT NOT NULL,
+  phone TEXT NOT NULL,
+  default_vehicle_number TEXT,
+  preferred_language TEXT NOT NULL DEFAULT 'en' CHECK (preferred_language IN ('en', 'mr', 'hi')),
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'suspended', 'deleted')),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tenant_id, user_id),
+  UNIQUE (tenant_id, email)
+);
+
+CREATE INDEX IF NOT EXISTS idx_visitors_status ON visitors (tenant_id, status);
+
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  title TEXT NOT NULL,
+  category TEXT NOT NULL CHECK (category IN ('shahi_snan', 'parvani', 'procession', 'advisory')),
+  event_date TEXT NOT NULL,
+  start_time TEXT NOT NULL,
+  end_time TEXT NOT NULL,
+  location_area TEXT NOT NULL,
+  description TEXT NOT NULL,
+  expected_crowd_level TEXT NOT NULL CHECK (expected_crowd_level IN ('moderate', 'high', 'extreme')),
+  parking_advisory TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'active', 'completed', 'cancelled')),
+  created_by TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (tenant_id, title, event_date)
+);
+
+CREATE INDEX IF NOT EXISTS idx_events_status_date ON events (tenant_id, status, event_date);
+CREATE INDEX IF NOT EXISTS idx_events_area ON events (tenant_id, location_area);
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id TEXT PRIMARY KEY,
+  tenant_id TEXT NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id),
+  author_name TEXT NOT NULL,
+  author_email TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('visitor', 'owner', 'admin')),
+  category TEXT NOT NULL CHECK (category IN ('general', 'parking_experience', 'app_ux', 'safety', 'bug_report')),
+  rating INTEGER NOT NULL CHECK (rating >= 1 AND rating <= 5),
+  subject TEXT NOT NULL,
+  message TEXT NOT NULL,
+  booking_ref TEXT,
+  status TEXT NOT NULL DEFAULT 'new' CHECK (status IN ('new', 'reviewed', 'resolved')),
+  admin_note TEXT,
+  reviewed_by TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback (tenant_id, user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback (tenant_id, status, created_at);

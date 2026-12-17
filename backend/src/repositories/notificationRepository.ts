@@ -46,6 +46,7 @@ export const notificationRepository = {
       variant: input.variant,
       read: false,
       createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
 
     if (db.client === 'mongodb' && db.mongo) {
@@ -94,12 +95,13 @@ export const notificationRepository = {
   },
 
   async markAllRead(db: DbExecutor, actor: Actor): Promise<void> {
+    const updatedAt = new Date().toISOString();
     if (db.client === 'mongodb' && db.mongo) {
       await db.mongo.db
         .collection<InAppNotification>('notifications')
         .updateMany(
           { tenantId: actor.tenantId, userId: actor.id, read: false },
-          { $set: { read: true } },
+          { $set: { read: true, updatedAt } },
           { session: db.mongo.session }
         );
       return;

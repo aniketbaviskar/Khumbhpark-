@@ -16,6 +16,7 @@ import { paymentRepository } from '../repositories/paymentRepository.ts';
 import { reportRepository } from '../repositories/reportRepository.ts';
 import { supportRepository } from '../repositories/supportRepository.ts';
 import { toUserDTO, userRepository } from '../repositories/userRepository.ts';
+import { visitorRepository } from '../repositories/visitorRepository.ts';
 import { AppError } from '../utils/appError.ts';
 import { generateId } from '../utils/crypto.ts';
 import { AuditService } from './auditService.ts';
@@ -235,6 +236,9 @@ export class AdminService {
       const nextStatus = target.status === 'suspended' ? 'active' : 'suspended';
       const updated = await userRepository.setStatus(tx, actor.tenantId, userId, nextStatus);
       if (!updated) throw AppError.notFound('User not found.');
+      if (target.role === 'visitor') {
+        await visitorRepository.setStatusByUserId(tx, actor.tenantId, userId, nextStatus);
+      }
 
       if (nextStatus === 'suspended') {
         await bookingRepository.flagAcceptedFutureForUser(tx, actor.tenantId, userId);

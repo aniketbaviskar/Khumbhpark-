@@ -4,7 +4,9 @@ import {
   ActionResult,
   AuditLogEntry,
   Booking,
+  FeedbackEntry,
   InAppNotification,
+  KumbhEvent,
   ListingAvailabilitySchedule,
   ManagedArea,
   OwnerPayout,
@@ -49,6 +51,7 @@ interface KumbhParkContextValue {
   auditLogs: AuditLogEntry[];
   reports: AbuseReport[];
   notifications: InAppNotification[];
+  events: KumbhEvent[];
 
   // Auth & Profile
   register: (input: {
@@ -172,6 +175,14 @@ interface KumbhParkContextValue {
     topic: SupportMessage['topic'];
     message: string;
   }) => Promise<ActionResult<SupportMessage>>;
+  submitFeedback: (input: {
+    category: FeedbackEntry['category'];
+    rating: number;
+    subject: string;
+    message: string;
+    bookingRef?: string;
+  }) => Promise<ActionResult<FeedbackEntry>>;
+  refreshEvents: () => Promise<void>;
   markNotificationsRead: () => Promise<void>;
   refreshData: () => Promise<void>;
 }
@@ -203,17 +214,22 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [reports, setReports] = useState<AbuseReport[]>([]);
   const [notifications, setNotifications] = useState<InAppNotification[]>([]);
+  const [events, setEvents] = useState<KumbhEvent[]>([]);
 
   const refreshPublic = useCallback(async () => {
-    const [areasRes, listRes] = await Promise.all([
+    const [areasRes, listRes, evtRes] = await Promise.all([
       kumbhparkApi.listAreas(),
       kumbhparkApi.searchListings(new URLSearchParams({ limit: '20' })),
+      kumbhparkApi.listEvents(),
     ]);
     if (areasRes.body.success && areasRes.body.data) {
       setAreas(areasRes.body.data.areas);
     }
     if (listRes.body.success && listRes.body.data) {
       setPublicListings(listRes.body.data.results);
+    }
+    if (evtRes.body.success && evtRes.body.data) {
+      setEvents(evtRes.body.data.events);
     }
   }, []);
 
@@ -796,6 +812,26 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
     return toActionResult(status, { success: false, message: body.message }, 'Could not send message.');
   };
 
+  const submitFeedback: KumbhParkContextValue['submitFeedback'] = async (input) => {
+    const { status, body } = await kumbhparkApi.submitFeedback(input);
+    if (body.success && body.data?.feedback) {
+      return {
+        ok: true,
+        status,
+        message: body.message || 'Thank you for your feedback.',
+        data: body.data.feedback,
+      };
+    }
+    return toActionResult(status, { success: false, message: body.message }, 'Could not submit feedback.');
+  };
+
+  const refreshEvents = async () => {
+    const res = await kumbhparkApi.listEvents();
+    if (res.body.success && res.body.data) {
+      setEvents(res.body.data.events);
+    }
+  };
+
   const markNotificationsRead = async () => {
     await kumbhparkApi.markNotificationsRead();
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
@@ -820,6 +856,7 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         auditLogs,
         reports,
         notifications,
+        events,
         register,
         login,
         quickSwitchDemoUser,
@@ -859,6 +896,8 @@ export const KumbhParkProvider: React.FC<{ children: React.ReactNode }> = ({ chi
         refreshAuditLogs,
         submitAbuseReport,
         submitSupportMessage,
+        submitFeedback,
+        refreshEvents,
         markNotificationsRead,
         refreshData,
       }}

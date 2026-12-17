@@ -289,3 +289,64 @@ CREATE TABLE IF NOT EXISTS support_messages (
   UNIQUE KEY uq_support_reference (reference_code),
   KEY idx_support_messages_status (tenant_id, status, created_at)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS visitors (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  name VARCHAR(120) NOT NULL,
+  email VARCHAR(255) NOT NULL,
+  phone VARCHAR(20) NOT NULL,
+  default_vehicle_number VARCHAR(32) NULL,
+  preferred_language ENUM('en', 'mr', 'hi') NOT NULL DEFAULT 'en',
+  status ENUM('active', 'suspended', 'deleted') NOT NULL DEFAULT 'active',
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  UNIQUE KEY uq_visitors_user (tenant_id, user_id),
+  UNIQUE KEY uq_visitors_email (tenant_id, email),
+  CONSTRAINT fk_visitors_user FOREIGN KEY (user_id) REFERENCES users(id),
+  KEY idx_visitors_status (tenant_id, status)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS events (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  title VARCHAR(180) NOT NULL,
+  category ENUM('shahi_snan', 'parvani', 'procession', 'advisory') NOT NULL,
+  event_date VARCHAR(16) NOT NULL,
+  start_time VARCHAR(8) NOT NULL,
+  end_time VARCHAR(8) NOT NULL,
+  location_area VARCHAR(100) NOT NULL,
+  description TEXT NOT NULL,
+  expected_crowd_level ENUM('moderate', 'high', 'extreme') NOT NULL,
+  parking_advisory TEXT NOT NULL,
+  status ENUM('scheduled', 'active', 'completed', 'cancelled') NOT NULL DEFAULT 'scheduled',
+  created_by VARCHAR(64) NOT NULL,
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  UNIQUE KEY uq_events_title_date (tenant_id, title, event_date),
+  KEY idx_events_status_date (tenant_id, status, event_date),
+  KEY idx_events_area (tenant_id, location_area)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS feedback (
+  id VARCHAR(64) PRIMARY KEY,
+  tenant_id VARCHAR(64) NOT NULL,
+  user_id VARCHAR(64) NOT NULL,
+  author_name VARCHAR(120) NOT NULL,
+  author_email VARCHAR(255) NOT NULL,
+  role ENUM('visitor', 'owner', 'admin') NOT NULL,
+  category ENUM('general', 'parking_experience', 'app_ux', 'safety', 'bug_report') NOT NULL,
+  rating TINYINT NOT NULL,
+  subject VARCHAR(160) NOT NULL,
+  message TEXT NOT NULL,
+  booking_ref VARCHAR(40) NULL,
+  status ENUM('new', 'reviewed', 'resolved') NOT NULL DEFAULT 'new',
+  admin_note TEXT NULL,
+  reviewed_by VARCHAR(64) NULL,
+  created_at VARCHAR(40) NOT NULL,
+  updated_at VARCHAR(40) NOT NULL,
+  CONSTRAINT fk_feedback_user FOREIGN KEY (user_id) REFERENCES users(id),
+  KEY idx_feedback_user (tenant_id, user_id, created_at),
+  KEY idx_feedback_status (tenant_id, status, created_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

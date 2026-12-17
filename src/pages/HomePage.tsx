@@ -22,7 +22,7 @@ interface HomePageProps {
 }
 
 export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
-  const { areas, getPublicListings, currentUser, loading } = useKumbhPark();
+  const { areas, events, getPublicListings, currentUser, loading } = useKumbhPark();
   const [areaInput, setAreaInput] = useState('');
   const [dateInput, setDateInput] = useState('2027-08-14');
   const [startTimeInput, setStartTimeInput] = useState('07:00');
@@ -446,6 +446,63 @@ export const HomePage: React.FC<HomePageProps> = ({ onNavigate }) => {
             </ul>
           </div>
         </section>
+
+        {/* Live Kumbh Mela 2027 Events & Parking Advisories */}
+        {events.length > 0 && (
+          <section aria-labelledby="kumbh-events-heading" className="flex flex-col gap-4">
+            <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+              <div>
+                <span className="text-xs font-bold uppercase tracking-wider text-[#EA580C]">
+                  Official Mela Calendar
+                </span>
+                <h2
+                  id="kumbh-events-heading"
+                  className="font-display text-2xl sm:text-3xl font-bold text-[#0F172A] mt-0.5"
+                >
+                  Upcoming Snan &amp; Traffic Advisories
+                </h2>
+              </div>
+              <span className="text-xs text-[#64748B]">
+                Plan your arrival before peak ghat restrictions take effect
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {events.slice(0, 4).map((ev) => (
+                <article
+                  key={ev.id}
+                  className="bg-white rounded-2xl border border-[#E2E8F0] p-5 flex flex-col gap-2.5"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#059669]">
+                      <Calendar className="w-3.5 h-3.5" aria-hidden="true" />
+                      {ev.date} · {ev.startTime}–{ev.endTime}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-[#FFF7ED] text-[#C2410C] border border-[#FED7AA]">
+                      {ev.locationArea} · {ev.expectedCrowdLevel} crowd
+                    </span>
+                  </div>
+                  <h3 className="font-display text-base font-bold text-[#0F172A]">{ev.title}</h3>
+                  <p className="text-xs text-[#475569] leading-relaxed">{ev.parkingAdvisory}</p>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onNavigate({
+                        name: 'search',
+                        area: ev.locationArea,
+                        date: ev.date,
+                        startTime: ev.startTime,
+                      })
+                    }
+                    className="self-start inline-flex items-center gap-1 text-xs font-semibold text-[#059669] hover:underline mt-1"
+                  >
+                    Find parking for {ev.locationArea}
+                    <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                </article>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* Earn Money From Your Unused Space */}
         <section className="rounded-3xl bg-[#0F172A] text-white p-7 sm:p-10 flex flex-col md:flex-row md:items-center justify-between gap-6">

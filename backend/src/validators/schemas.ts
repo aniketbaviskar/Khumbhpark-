@@ -441,3 +441,228 @@ export function validateBookingRequestInput(body: Record<string, unknown>) {
     holdMinutes,
   };
 }
+
+export function validateEventInput(body: Record<string, unknown>) {
+  const errors: FieldError[] = [];
+  const title = typeof body.title === 'string' ? body.title.trim() : '';
+  const category = body.category;
+  const date = typeof body.date === 'string' ? body.date.trim() : '';
+  const startTime = typeof body.startTime === 'string' ? body.startTime.trim() : '';
+  const endTime = typeof body.endTime === 'string' ? body.endTime.trim() : '';
+  const locationArea = typeof body.locationArea === 'string' ? body.locationArea.trim() : '';
+  const description = typeof body.description === 'string' ? body.description.trim() : '';
+  const expectedCrowdLevel = body.expectedCrowdLevel;
+  const parkingAdvisory = typeof body.parkingAdvisory === 'string' ? body.parkingAdvisory.trim() : '';
+  const status = body.status;
+
+  if (title.length < 3 || title.length > 160) {
+    errors.push({ field: 'title', message: 'Event title must be between 3 and 160 characters.' });
+  }
+  if (
+    category !== 'shahi_snan' &&
+    category !== 'parvani' &&
+    category !== 'procession' &&
+    category !== 'advisory'
+  ) {
+    errors.push({ field: 'category', message: 'Invalid event category.' });
+  }
+  if (!isValidDateYMD(date)) {
+    errors.push({ field: 'date', message: 'Event date must be YYYY-MM-DD.' });
+  }
+  if (Number.isNaN(toMinutes(startTime)) || Number.isNaN(toMinutes(endTime)) || toMinutes(endTime) <= toMinutes(startTime)) {
+    errors.push({ field: 'startTime', message: 'Start and end time must be valid HH:MM with endTime after startTime.' });
+  }
+  if (locationArea.length < 2 || locationArea.length > 100) {
+    errors.push({ field: 'locationArea', message: 'Location area is required.' });
+  }
+  if (description.length < 5 || description.length > 1000) {
+    errors.push({ field: 'description', message: 'Description must be between 5 and 1000 characters.' });
+  }
+  if (
+    expectedCrowdLevel !== 'moderate' &&
+    expectedCrowdLevel !== 'high' &&
+    expectedCrowdLevel !== 'extreme'
+  ) {
+    errors.push({ field: 'expectedCrowdLevel', message: 'Crowd level must be moderate, high, or extreme.' });
+  }
+  if (parkingAdvisory.length < 5 || parkingAdvisory.length > 500) {
+    errors.push({ field: 'parkingAdvisory', message: 'Parking advisory must be between 5 and 500 characters.' });
+  }
+  if (
+    status !== undefined &&
+    status !== 'scheduled' &&
+    status !== 'active' &&
+    status !== 'completed' &&
+    status !== 'cancelled'
+  ) {
+    errors.push({ field: 'status', message: 'Invalid event status.' });
+  }
+
+  if (errors.length > 0) {
+    throw AppError.validation(errors[0].message, errors);
+  }
+
+  return {
+    title,
+    category: category as 'shahi_snan' | 'parvani' | 'procession' | 'advisory',
+    date,
+    startTime,
+    endTime,
+    locationArea,
+    description,
+    expectedCrowdLevel: expectedCrowdLevel as 'moderate' | 'high' | 'extreme',
+    parkingAdvisory,
+    status: (status as 'scheduled' | 'active' | 'completed' | 'cancelled' | undefined) ?? 'scheduled',
+  };
+}
+
+export function validateEventUpdateInput(body: Record<string, unknown>) {
+  const errors: FieldError[] = [];
+  const patch: Record<string, unknown> = {};
+
+  if (body.title !== undefined) {
+    const title = typeof body.title === 'string' ? body.title.trim() : '';
+    if (title.length < 3 || title.length > 160) {
+      errors.push({ field: 'title', message: 'Event title must be between 3 and 160 characters.' });
+    } else patch.title = title;
+  }
+  if (body.category !== undefined) {
+    if (
+      body.category !== 'shahi_snan' &&
+      body.category !== 'parvani' &&
+      body.category !== 'procession' &&
+      body.category !== 'advisory'
+    ) {
+      errors.push({ field: 'category', message: 'Invalid event category.' });
+    } else patch.category = body.category;
+  }
+  if (body.date !== undefined) {
+    const date = typeof body.date === 'string' ? body.date.trim() : '';
+    if (!isValidDateYMD(date)) {
+      errors.push({ field: 'date', message: 'Event date must be YYYY-MM-DD.' });
+    } else patch.date = date;
+  }
+  if (body.startTime !== undefined) {
+    const startTime = typeof body.startTime === 'string' ? body.startTime.trim() : '';
+    if (Number.isNaN(toMinutes(startTime))) {
+      errors.push({ field: 'startTime', message: 'Start time must be HH:MM.' });
+    } else patch.startTime = startTime;
+  }
+  if (body.endTime !== undefined) {
+    const endTime = typeof body.endTime === 'string' ? body.endTime.trim() : '';
+    if (Number.isNaN(toMinutes(endTime))) {
+      errors.push({ field: 'endTime', message: 'End time must be HH:MM.' });
+    } else patch.endTime = endTime;
+  }
+  if (body.locationArea !== undefined) {
+    const locationArea = typeof body.locationArea === 'string' ? body.locationArea.trim() : '';
+    if (locationArea.length < 2 || locationArea.length > 100) {
+      errors.push({ field: 'locationArea', message: 'Location area is required.' });
+    } else patch.locationArea = locationArea;
+  }
+  if (body.description !== undefined) {
+    const description = typeof body.description === 'string' ? body.description.trim() : '';
+    if (description.length < 5 || description.length > 1000) {
+      errors.push({ field: 'description', message: 'Description must be between 5 and 1000 characters.' });
+    } else patch.description = description;
+  }
+  if (body.expectedCrowdLevel !== undefined) {
+    if (
+      body.expectedCrowdLevel !== 'moderate' &&
+      body.expectedCrowdLevel !== 'high' &&
+      body.expectedCrowdLevel !== 'extreme'
+    ) {
+      errors.push({ field: 'expectedCrowdLevel', message: 'Invalid crowd level.' });
+    } else patch.expectedCrowdLevel = body.expectedCrowdLevel;
+  }
+  if (body.parkingAdvisory !== undefined) {
+    const parkingAdvisory = typeof body.parkingAdvisory === 'string' ? body.parkingAdvisory.trim() : '';
+    if (parkingAdvisory.length < 5 || parkingAdvisory.length > 500) {
+      errors.push({ field: 'parkingAdvisory', message: 'Parking advisory must be between 5 and 500 characters.' });
+    } else patch.parkingAdvisory = parkingAdvisory;
+  }
+  if (body.status !== undefined) {
+    if (
+      body.status !== 'scheduled' &&
+      body.status !== 'active' &&
+      body.status !== 'completed' &&
+      body.status !== 'cancelled'
+    ) {
+      errors.push({ field: 'status', message: 'Invalid event status.' });
+    } else patch.status = body.status;
+  }
+
+  if (Object.keys(patch).length === 0 && errors.length === 0) {
+    errors.push({ field: 'body', message: 'At least one field is required to update the event.' });
+  }
+  if (errors.length > 0) {
+    throw AppError.validation(errors[0].message, errors);
+  }
+  return patch as {
+    title?: string;
+    category?: 'shahi_snan' | 'parvani' | 'procession' | 'advisory';
+    date?: string;
+    startTime?: string;
+    endTime?: string;
+    locationArea?: string;
+    description?: string;
+    expectedCrowdLevel?: 'moderate' | 'high' | 'extreme';
+    parkingAdvisory?: string;
+    status?: 'scheduled' | 'active' | 'completed' | 'cancelled';
+  };
+}
+
+export function validateFeedbackInput(body: Record<string, unknown>) {
+  const errors: FieldError[] = [];
+  const category = body.category;
+  const rating = Number(body.rating);
+  const subject = typeof body.subject === 'string' ? body.subject.trim() : '';
+  const message = typeof body.message === 'string' ? body.message.trim() : '';
+  const bookingRef = typeof body.bookingRef === 'string' ? body.bookingRef.trim().slice(0, 40) : undefined;
+
+  if (
+    category !== 'general' &&
+    category !== 'parking_experience' &&
+    category !== 'app_ux' &&
+    category !== 'safety' &&
+    category !== 'bug_report'
+  ) {
+    errors.push({ field: 'category', message: 'Invalid feedback category.' });
+  }
+  if (!Number.isInteger(rating) || rating < 1 || rating > 5) {
+    errors.push({ field: 'rating', message: 'Rating must be an integer between 1 and 5.' });
+  }
+  if (subject.length < 3 || subject.length > 160) {
+    errors.push({ field: 'subject', message: 'Subject must be between 3 and 160 characters.' });
+  }
+  if (message.length < 10 || message.length > 1500) {
+    errors.push({ field: 'message', message: 'Message must be between 10 and 1500 characters.' });
+  }
+
+  if (errors.length > 0) {
+    throw AppError.validation(errors[0].message, errors);
+  }
+
+  return {
+    category: category as 'general' | 'parking_experience' | 'app_ux' | 'safety' | 'bug_report',
+    rating,
+    subject,
+    message,
+    bookingRef: bookingRef || undefined,
+  };
+}
+
+export function validateFeedbackUpdateInput(body: Record<string, unknown>) {
+  const status = body.status;
+  if (status !== 'new' && status !== 'reviewed' && status !== 'resolved') {
+    throw AppError.validation('Invalid feedback status.', [
+      { field: 'status', message: 'Status must be new, reviewed, or resolved.' },
+    ]);
+  }
+  const adminNote =
+    typeof body.adminNote === 'string' ? body.adminNote.trim().slice(0, 500) : undefined;
+  return {
+    status: status as 'new' | 'reviewed' | 'resolved',
+    adminNote: adminNote || undefined,
+  };
+}

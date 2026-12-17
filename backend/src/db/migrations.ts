@@ -7,6 +7,7 @@ const PHASE5_VERSION = '20261211_003_phase5_booking_engine';
 const PHASE5_4A_VERSION = '20261211_004_phase5_4a_media_assets';
 const PHASE5_4A_2_VERSION = '20261211_005_phase5_4a_2_media_expiry_and_lifecycle';
 const PHASE6_VERSION = '20261216_006_phase6_payments_reviews_support';
+const PHASE7_VERSION = '20261217_007_visitors_events_feedback_mongo';
 
 export const MIGRATION_RECORDS: ReadonlyArray<{ version: string; name: string }> = [
   {
@@ -32,6 +33,10 @@ export const MIGRATION_RECORDS: ReadonlyArray<{ version: string; name: string }>
   {
     version: PHASE6_VERSION,
     name: 'Phase 6 reviews, support_messages, and payment/settings integration',
+  },
+  {
+    version: PHASE7_VERSION,
+    name: 'Phase 7 visitors, events, feedback collections, indexes, and updatedAt timestamps',
   },
 ];
 
@@ -193,7 +198,86 @@ export async function runSqlMigrations(db: DbExecutor, dbName?: string): Promise
       `CREATE INDEX IF NOT EXISTS idx_support_messages_status ON support_messages (tenant_id, status, created_at);`
     );
 
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS visitors (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        name TEXT NOT NULL,
+        email TEXT NOT NULL,
+        phone TEXT NOT NULL,
+        default_vehicle_number TEXT,
+        preferred_language TEXT NOT NULL DEFAULT 'en',
+        status TEXT NOT NULL DEFAULT 'active',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (tenant_id, user_id),
+        UNIQUE (tenant_id, email)
+      );
+    `);
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_visitors_status ON visitors (tenant_id, status);`
+    );
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS events (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        title TEXT NOT NULL,
+        category TEXT NOT NULL,
+        event_date TEXT NOT NULL,
+        start_time TEXT NOT NULL,
+        end_time TEXT NOT NULL,
+        location_area TEXT NOT NULL,
+        description TEXT NOT NULL,
+        expected_crowd_level TEXT NOT NULL,
+        parking_advisory TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'scheduled',
+        created_by TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        UNIQUE (tenant_id, title, event_date)
+      );
+    `);
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_events_status_date ON events (tenant_id, status, event_date);`
+    );
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_events_area ON events (tenant_id, location_area);`
+    );
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS feedback (
+        id TEXT PRIMARY KEY,
+        tenant_id TEXT NOT NULL,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        author_name TEXT NOT NULL,
+        author_email TEXT NOT NULL,
+        role TEXT NOT NULL,
+        category TEXT NOT NULL,
+        rating INTEGER NOT NULL,
+        subject TEXT NOT NULL,
+        message TEXT NOT NULL,
+        booking_ref TEXT,
+        status TEXT NOT NULL DEFAULT 'new',
+        admin_note TEXT,
+        reviewed_by TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_feedback_user ON feedback (tenant_id, user_id, created_at);`
+    );
+    await db.execute(
+      `CREATE INDEX IF NOT EXISTS idx_feedback_status ON feedback (tenant_id, status, created_at);`
+    );
+
     const now = new Date().toISOString();
+    await db.execute(
+      `INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+      [PHASE7_VERSION, 'Phase 7 visitors, events, feedback collections, indexes, and updatedAt timestamps', now]
+    );
     await db.execute(
       `INSERT OR IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
       [PHASE3_VERSION, 'Phase 3 auth session_version, owner_profiles, parking_documents, payments', now]
@@ -329,6 +413,71 @@ export async function runSqlMigrations(db: DbExecutor, dbName?: string): Promise
       ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
     `);
 
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS visitors (
+        id VARCHAR(64) PRIMARY KEY,
+        tenant_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        name VARCHAR(120) NOT NULL,
+        email VARCHAR(255) NOT NULL,
+        phone VARCHAR(20) NOT NULL,
+        default_vehicle_number VARCHAR(32) NULL,
+        preferred_language VARCHAR(8) NOT NULL DEFAULT 'en',
+        status VARCHAR(24) NOT NULL DEFAULT 'active',
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        UNIQUE KEY uq_visitors_user (tenant_id, user_id),
+        UNIQUE KEY uq_visitors_email (tenant_id, email),
+        INDEX idx_visitors_status (tenant_id, status)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS events (
+        id VARCHAR(64) PRIMARY KEY,
+        tenant_id VARCHAR(64) NOT NULL,
+        title VARCHAR(180) NOT NULL,
+        category VARCHAR(32) NOT NULL,
+        event_date VARCHAR(16) NOT NULL,
+        start_time VARCHAR(8) NOT NULL,
+        end_time VARCHAR(8) NOT NULL,
+        location_area VARCHAR(100) NOT NULL,
+        description TEXT NOT NULL,
+        expected_crowd_level VARCHAR(24) NOT NULL,
+        parking_advisory TEXT NOT NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'scheduled',
+        created_by VARCHAR(64) NOT NULL,
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        UNIQUE KEY uq_events_title_date (tenant_id, title, event_date),
+        INDEX idx_events_status_date (tenant_id, status, event_date),
+        INDEX idx_events_area (tenant_id, location_area)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
+    await db.execute(`
+      CREATE TABLE IF NOT EXISTS feedback (
+        id VARCHAR(64) PRIMARY KEY,
+        tenant_id VARCHAR(64) NOT NULL,
+        user_id VARCHAR(64) NOT NULL,
+        author_name VARCHAR(120) NOT NULL,
+        author_email VARCHAR(255) NOT NULL,
+        role VARCHAR(24) NOT NULL,
+        category VARCHAR(32) NOT NULL,
+        rating TINYINT NOT NULL,
+        subject VARCHAR(160) NOT NULL,
+        message TEXT NOT NULL,
+        booking_ref VARCHAR(40) NULL,
+        status VARCHAR(24) NOT NULL DEFAULT 'new',
+        admin_note TEXT NULL,
+        reviewed_by VARCHAR(64) NULL,
+        created_at VARCHAR(40) NOT NULL,
+        updated_at VARCHAR(40) NOT NULL,
+        INDEX idx_feedback_user (tenant_id, user_id, created_at),
+        INDEX idx_feedback_status (tenant_id, status, created_at)
+      ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    `);
+
     const now = new Date().toISOString();
     await db.execute(
       `INSERT IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
@@ -353,6 +502,10 @@ export async function runSqlMigrations(db: DbExecutor, dbName?: string): Promise
     await db.execute(
       `INSERT IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
       [PHASE6_VERSION, 'Phase 6 reviews, support_messages, and payment/settings integration', now]
+    );
+    await db.execute(
+      `INSERT IGNORE INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)`,
+      [PHASE7_VERSION, 'Phase 7 visitors, events, feedback collections, indexes, and updatedAt timestamps', now]
     );
   }
 }

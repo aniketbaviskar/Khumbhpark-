@@ -9,6 +9,7 @@ import { Actor, UserDTO, UserRole } from '../models/types.ts';
 import { bookingRepository } from '../repositories/bookingRepository.ts';
 import { listingRepository } from '../repositories/listingRepository.ts';
 import { toUserDTO, userRepository } from '../repositories/userRepository.ts';
+import { visitorRepository } from '../repositories/visitorRepository.ts';
 import { AppError } from '../utils/appError.ts';
 import {
   generateId,
@@ -56,6 +57,7 @@ export class AuthService {
         throw AppError.conflict('This email is already registered.', 'EMAIL_EXISTS');
       }
 
+      const nowIso = new Date().toISOString();
       const newUser = {
         id: generateId('user'),
         tenantId: actor.tenantId,
@@ -65,10 +67,25 @@ export class AuthService {
         passwordHash: hashPassword(input.password),
         role: input.role,
         status: 'active' as const,
-        createdAt: new Date().toISOString(),
+        createdAt: nowIso,
+        updatedAt: nowIso,
       };
 
       await userRepository.create(tx, newUser);
+      if (newUser.role === 'visitor') {
+        await visitorRepository.upsertFromUser(tx, {
+          id: generateId('vis'),
+          tenantId: newUser.tenantId,
+          userId: newUser.id,
+          name: newUser.name,
+          email: newUser.email,
+          phone: newUser.phone,
+          preferredLanguage: 'en',
+          status: 'active',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+        });
+      }
 
       const createdActor: Actor = {
         id: newUser.id,
@@ -224,6 +241,27 @@ export class AuthService {
     if (!updated) {
       throw AppError.notFound('User account not found.');
     }
+    if (updated.role === 'visitor') {
+      const existingVisitor = await visitorRepository.findByUserId(this.db, actor.tenantId, updated.id);
+      if (existingVisitor) {
+        await visitorRepository.updateProfileByUserId(this.db, actor.tenantId, updated.id, input);
+      } else {
+        const nowIso = new Date().toISOString();
+        await visitorRepository.upsertFromUser(this.db, {
+          id: generateId('vis'),
+          tenantId: updated.tenantId,
+          userId: updated.id,
+          name: updated.name,
+          email: updated.email,
+          phone: updated.phone,
+          defaultVehicleNumber: updated.defaultVehicleNumber,
+          preferredLanguage: updated.preferredLanguage ?? 'en',
+          status: updated.status,
+          createdAt: updated.createdAt,
+          updatedAt: nowIso,
+        });
+      }
+    }
     return toUserDTO(updated);
   }
 
@@ -245,6 +283,9 @@ export class AuthService {
       }
 
       await userRepository.anonymizeSelf(tx, actor);
+      if (current.role === 'visitor') {
+        await visitorRepository.anonymizeByUserId(tx, actor.tenantId, actor.id);
+      }
       await listingRepository.softRemoveAllByOwner(tx, actor.tenantId, actor.id);
       await this.auditService.record(tx, actor, {
         action: 'user.deleted',

@@ -351,14 +351,21 @@ class MongoDatabase implements DatabaseClient {
   async initSchema(): Promise<void> {
     const { db } = await this.ensureConnected();
     await Promise.all([
+      db.collection('users').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
       db.collection('users').createIndex({ tenantId: 1, email: 1 }, { unique: true }),
       db.collection('users').createIndex({ tenantId: 1, role: 1, status: 1 }),
+      db.collection('visitors').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
+      db.collection('visitors').createIndex({ tenantId: 1, userId: 1 }, { unique: true }),
+      db.collection('visitors').createIndex({ tenantId: 1, email: 1 }, { unique: true }),
+      db.collection('visitors').createIndex({ tenantId: 1, status: 1 }),
       db.collection('areas').createIndex({ tenantId: 1, active: 1 }),
+      db.collection('parking_spaces').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
       db
         .collection('parking_spaces')
         .createIndex({ tenantId: 1, status: 1, available: 1, suspendedByAdmin: 1 }),
       db.collection('parking_spaces').createIndex({ tenantId: 1, area: 1 }),
       db.collection('parking_spaces').createIndex({ tenantId: 1, ownerId: 1 }),
+      db.collection('bookings').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
       db.collection('bookings').createIndex({ referenceCode: 1 }, { unique: true }),
       db.collection('bookings').createIndex({ tenantId: 1, idempotencyKey: 1 }, { unique: true }),
       db
@@ -366,11 +373,19 @@ class MongoDatabase implements DatabaseClient {
         .createIndex({ tenantId: 1, parkingId: 1, date: 1, status: 1, startTime: 1, endTime: 1 }),
       db.collection('bookings').createIndex({ tenantId: 1, visitorId: 1 }),
       db.collection('bookings').createIndex({ tenantId: 1, status: 1, createdAt: 1 }),
+      db.collection('events').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
+      db.collection('events').createIndex({ tenantId: 1, title: 1, date: 1 }, { unique: true }),
+      db.collection('events').createIndex({ tenantId: 1, status: 1, date: 1 }),
+      db.collection('events').createIndex({ tenantId: 1, locationArea: 1 }),
+      db.collection('feedback').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
+      db.collection('feedback').createIndex({ tenantId: 1, userId: 1, createdAt: -1 }),
+      db.collection('feedback').createIndex({ tenantId: 1, status: 1, createdAt: -1 }),
       db.collection('audit_logs').createIndex({ tenantId: 1, timestamp: -1 }),
       db
         .collection('audit_logs')
         .createIndex({ tenantId: 1, targetType: 1, targetId: 1, timestamp: -1 }),
       db.collection('abuse_reports').createIndex({ tenantId: 1, targetType: 1, targetId: 1, status: 1 }),
+      db.collection('notifications').createIndex({ tenantId: 1, id: 1 }, { unique: true }),
       db.collection('notifications').createIndex({ tenantId: 1, userId: 1, read: 1, createdAt: -1 }),
       db.collection('login_attempts').createIndex({ attemptKey: 1 }, { unique: true }),
       db.collection('password_reset_tokens').createIndex({ tokenHash: 1 }, { unique: true }),
