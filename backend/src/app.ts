@@ -135,10 +135,10 @@ export function createApp({ db, cfg, getDbStatus }: AppDependencies): AppInstanc
   app.get('/health', asyncHandler(healthController.check));
   app.get('/api/health', asyncHandler(healthController.check));
 
-  // API v1 Router
+  // API v1 Router (health probe mounted before rate limiter so Render probes never receive 429)
   const api = express.Router();
-  api.use(apiRateLimiter);
   api.get('/health', asyncHandler(healthController.check));
+  api.use(apiRateLimiter);
   api.use(createSessionMiddleware(db, cfg));
   api.use(createCsrfMiddleware(cfg));
 

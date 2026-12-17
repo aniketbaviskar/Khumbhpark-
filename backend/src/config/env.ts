@@ -97,8 +97,8 @@ export function loadEnv(): EnvConfig {
     dbPassword: process.env.DB_PASSWORD || '',
     dbName: process.env.DB_NAME || 'kumbhpark',
     dbSsl: process.env.DB_SSL === 'true',
-    mongodbUri: process.env.MONGODB_URI || '',
-    mongodbDbName: process.env.MONGODB_DB_NAME || 'kumbhpark',
+    mongodbUri: (process.env.MONGODB_URI || '').trim(),
+    mongodbDbName: (process.env.MONGODB_DB_NAME || 'kumbhpark').trim(),
     bookingExpiryHours: Number(process.env.BOOKING_EXPIRY_HOURS || 24),
     emailProvider:
       process.env.EMAIL_PROVIDER === 'disabled'

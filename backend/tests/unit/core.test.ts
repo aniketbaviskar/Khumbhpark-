@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { createDatabaseClient } from '../../src/config/database.ts';
+import { createDatabaseClient, validateMongoUri } from '../../src/config/database.ts';
 import { AppError } from '../../src/utils/appError.ts';
 import {
   hashPassword,
@@ -161,5 +161,24 @@ describe('Unit: MongoDB Database Adapter Guard', () => {
     });
     assert.equal(mongoDb.client, 'mongodb');
     await assert.rejects(() => mongoDb.initSchema(), /Replace <db_password>/);
+  });
+
+  it('rejects malformed or unencoded MONGODB_URI passwords without leaking credentials', () => {
+    assert.throws(
+      () => validateMongoUri('mongodb+srv://kumbhuser:secret@123@cluster0.example.mongodb.net/kumbhpark'),
+      (err: Error) => {
+        assert.match(err.message, /Unencoded reserved character/);
+        assert.equal(err.message.includes('secret@123'), false);
+        assert.equal(err.message.includes('kumbhuser'), false);
+        return true;
+      }
+    );
+    assert.throws(
+      () => validateMongoUri('mongodb+srv://kumbhuser:<password>@cluster0.example.mongodb.net/kumbhpark'),
+      /angle-bracket placeholder/
+    );
+    assert.doesNotThrow(() =>
+      validateMongoUri('mongodb+srv://kumbhuser:secret%40123@cluster0.example.mongodb.net/kumbhpark?retryWrites=true&w=majority')
+    );
   });
 });

@@ -12,6 +12,53 @@ import { runMongoMigrations, runSqlMigrations } from '../db/migrations.ts';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DB_DIR = path.resolve(__dirname, '..', 'db');
 
+export function validateMongoUri(rawUri: string): void {
+  const trimmed = rawUri.trim();
+  if (!trimmed) {
+    throw new Error('MONGODB_URI is required when DB_CLIENT=mongodb.');
+  }
+  if (
+    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
+    (trimmed.startsWith("'") && trimmed.endsWith("'"))
+  ) {
+    throw new Error('Remove surrounding quotes from MONGODB_URI in environment settings.');
+  }
+  if (!/^mongodb(\+srv)?:\/\//i.test(trimmed)) {
+    throw new Error('MONGODB_URI must start with mongodb:// or mongodb+srv://.');
+  }
+  if (trimmed.includes('<db_password>')) {
+    throw new Error('Replace <db_password> in MONGODB_URI with your actual MongoDB Atlas password.');
+  }
+
+  const afterScheme = trimmed.replace(/^mongodb(\+srv)?:\/\//i, '');
+  const lastAt = afterScheme.lastIndexOf('@');
+  if (lastAt <= 0) {
+    throw new Error('MONGODB_URI is missing database credentials (username:password@host).');
+  }
+
+  const userInfo = afterScheme.slice(0, lastAt);
+  if (/<[^>]+>/.test(userInfo)) {
+    throw new Error('Remove angle-bracket placeholder (<...>) from MONGODB_URI credentials.');
+  }
+  if (/[@/?#\[\]\s]/.test(userInfo)) {
+    throw new Error(
+      'Unencoded reserved character in MONGODB_URI credentials. URL-encode special password characters (such as @, :, /, ?, #) before saving MONGODB_URI.'
+    );
+  }
+  const firstColon = userInfo.indexOf(':');
+  const lastColon = userInfo.lastIndexOf(':');
+  if (firstColon <= 0 || firstColon === userInfo.length - 1 || firstColon !== lastColon) {
+    throw new Error(
+      'MONGODB_URI credentials must be formatted as username:url_encoded_password without unencoded colons.'
+    );
+  }
+
+  const hostPart = afterScheme.slice(lastAt + 1).split(/[/?]/)[0];
+  if (!hostPart || hostPart.includes('<') || hostPart.includes('>')) {
+    throw new Error('MONGODB_URI has a missing or invalid MongoDB Atlas host.');
+  }
+}
+
 export type SqlParam = string | number | boolean | null | Uint8Array;
 
 export interface MongoContext {
@@ -307,14 +354,9 @@ class MongoDatabase implements DatabaseClient {
     if (this.connectingPromise) {
       return this.connectingPromise;
     }
-    if (!this.cfg.mongodbUri) {
-      throw new Error('MONGODB_URI is required when DB_CLIENT=mongodb.');
-    }
-    if (this.cfg.mongodbUri.includes('<db_password>')) {
-      throw new Error('Replace <db_password> in MONGODB_URI with your actual MongoDB Atlas password.');
-    }
+    validateMongoUri(this.cfg.mongodbUri);
 
-    const client = new MongoClient(this.cfg.mongodbUri, {
+    const client = new MongoClient(this.cfg.mongodbUri.trim(), {
       maxPoolSize: 20,
       minPoolSize: 2,
       maxIdleTimeMS: 60000,

@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: khumbhpark-backend
+    name: khumbhpark
     runtime: node
     rootDir: backend
     plan: free

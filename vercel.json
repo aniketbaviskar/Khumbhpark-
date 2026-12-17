@@ -3,7 +3,7 @@
   "rewrites": [
     {
       "source": "/api/:path*",
-      "destination": "https://khumbhpark-backend.onrender.com/api/:path*"
+      "destination": "https://khumbhpark.onrender.com/api/:path*"
     },
     {
       "source": "/((?!api/|assets/|robots\\.txt$|sitemap\\.xml$|favicon\\.ico$).*)",
